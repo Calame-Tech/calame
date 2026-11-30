@@ -19,6 +19,7 @@
     "@calame/connectors": "workspace:*",
     "@calame/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.27.1",
+    "@modelcontextprotocol/server": "2.4.0",
     "better-sqlite3": "^12.8.0",
     "cors": "^2.8.5",
     "express": "^4.22.1",
@@ -45,6 +46,7 @@
     "@calame-ee/sso": "workspace:*"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@types/better-sqlite3": "^7.6.12",
     "@types/mssql": "^9.1.7",
     "@types/cors": "^2.8.17",

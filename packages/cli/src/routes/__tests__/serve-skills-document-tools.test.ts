@@ -1,0 +1,421 @@
+/**
+ * SEP-2640 skills prototype: `rag_search` and `rag_get_document` on the opt-in
+ * 2026-07-28 connection, bridged from the tools `registerToolsViaAdapters`
+ * registers through the real `registerMergedDocumentRagTools` handlers.
+ *
+ * Fixtures only: a throwaway SQLite file, throwaway tokens, in-memory profiles
+ * and an in-memory document index holding strictly fictitious notes. The
+ * opt-in is set per test through `vi.stubEnv` — no active configuration, vault
+ * or secret is read or written.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import express from 'express';
+import fs from 'fs/promises';
+import path from 'path';
+import os from 'os';
+import type { Server } from 'http';
+import type { AddressInfo } from 'net';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  registerMergedDocumentRagTools,
+  type DocumentAdapterDeps,
+  type RagDocument,
+  type RagSearchResult,
+  type RegisterMergedDocumentRagToolsOpts,
+} from '@calame-ee/rag-core';
+import { sourceAdapterRegistry, type ServeProfile, type SourceAdapter } from '@calame/core';
+import { AppState } from '../../state.js';
+import { CalameDatabase } from '../../database.js';
+import { TokenManager } from '../../token.js';
+import { registerServeRoute } from '../serve.js';
+import { buildMcpServerInstructions } from '../../profile-ai-instructions.js';
+import {
+  SKILLS_PROTOTYPE_DOCUMENT_TOOLS,
+  SKILLS_PROTOTYPE_ENV,
+  SKILLS_PROTOTYPE_SUPPORTED,
+} from '../serve/skills-prototype.js';
+
+const MODERN = '2026-07-28';
+const ENABLED = 'skills-docs';
+const OTHER = 'other-docs';
+const ADAPTER_TYPE = 'test-skills-documents';
+const FICTIVE_EMAIL = 'jeanne.fictive@example.test';
+
+/** Fictitious notes: (source, folder, document) → text. */
+const NOTES = [
+  {
+    id: 'doc-a1',
+    sourceId: 'kb-a',
+    folder: 'decisions',
+    name: 'adr-007-stockage.md',
+    tenantId: 'default',
+    text: `Décision actée le 2026-03-12 : le projet Atlas (fictif) stocke ses archives en Parquet. Contact : ${FICTIVE_EMAIL}.`,
+  },
+  {
+    id: 'doc-a2',
+    sourceId: 'kb-a',
+    folder: 'prive',
+    name: 'brouillon.md',
+    tenantId: 'default',
+    text: 'Brouillon hors périmètre : stockage Atlas en CSV.',
+  },
+  {
+    id: 'doc-b1',
+    sourceId: 'kb-b',
+    folder: 'notes',
+    name: 'autre.md',
+    tenantId: 'default',
+    text: 'Note d’un autre profil : stockage Atlas en JSON.',
+  },
+  {
+    id: 'doc-acme1',
+    sourceId: 'kb-acme',
+    folder: 'decisions',
+    name: 'acme.md',
+    tenantId: 'acme',
+    text: 'Note d’un autre tenant : stockage Atlas en XML.',
+  },
+] as const;
+
+function ragDocument(note: (typeof NOTES)[number]): RagDocument {
+  return {
+    id: note.id,
+    sourceId: note.sourceId,
+    folderId: `${note.sourceId}:${note.folder}`,
+    path: `${note.folder}/${note.name}`,
+    name: note.name,
+    mimeType: 'text/markdown',
+    size: Buffer.byteLength(note.text),
+    hash: note.id,
+    etag: null,
+    tenantId: note.tenantId,
+    lastIndexedAt: '2026-11-30T00:00:00.000Z',
+    deletedAt: null,
+    ingestError: null,
+  };
+}
+
+describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — document tools', () => {
+  let dir: string;
+  let db: CalameDatabase;
+  let state: AppState;
+  let listener: Server;
+  let origin: string;
+  let deps: DocumentAdapterDeps;
+  let registerSpy: ReturnType<typeof vi.fn>;
+
+  beforeEach(async () => {
+    vi.stubEnv(SKILLS_PROTOTYPE_ENV, '');
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'calame-skills-documents-'));
+    db = new CalameDatabase(dir);
+    db.raw.exec(`CREATE TABLE IF NOT EXISTS rag_sources (
+      id TEXT PRIMARY KEY, type TEXT, name TEXT, config_encrypted TEXT,
+      tenant_id TEXT NOT NULL DEFAULT 'default', deleted_at TEXT
+    )`);
+    for (const [id, name, tenant] of [
+      ['kb-a', 'KB A', 'default'],
+      ['kb-b', 'KB B', 'default'],
+      ['kb-acme', 'KB ACME', 'acme'],
+    ]) {
+      db.raw
+        .prepare(
+          'INSERT INTO rag_sources (id, type, name, config_encrypted, tenant_id) VALUES (?,?,?,?,?)',
+        )
+        .run(id, ADAPTER_TYPE, name, '{}', tenant);
+    }
+    sourceAdapterRegistry.register({
+      type: ADAPTER_TYPE,
+      capabilities: ['read'],
+    } as unknown as SourceAdapter);
+
+    // Deliberately permissive index: it returns every fictitious chunk, from
+    // every source and tenant, so only the Calame handler can narrow results.
+    const chunks: RagSearchResult['chunks'] = NOTES.map((note, i) => ({
+      text: note.text,
+      score: 1 - i / 10,
+      similarity: 0.9,
+      sourceId: note.sourceId,
+      folder: note.folder,
+      fileName: note.name,
+      position: 0,
+      documentId: note.id,
+    }));
+    deps = {
+      resolveConnector: vi.fn().mockReturnValue(null),
+      storage: {
+        listFolders: vi.fn().mockResolvedValue([]),
+        listDocuments: vi.fn().mockResolvedValue([]),
+        listSources: vi.fn().mockResolvedValue([]),
+        getDocument: vi.fn(async (id: string) => {
+          const note = NOTES.find((n) => n.id === id);
+          return note ? { doc: ragDocument(note), text: note.text } : null;
+        }),
+        getDocumentFolderChain: vi.fn(async (id: string) => {
+          const note = NOTES.find((n) => n.id === id);
+          return note ? [{ id: `${note.sourceId}:${note.folder}`, path: note.folder }] : [];
+        }),
+      },
+      searchIndex: { search: vi.fn().mockResolvedValue({ chunks }) },
+      piiMasking: { enabled: true, mode: 'replace', categories: ['email'] },
+    } as unknown as DocumentAdapterDeps;
+    registerSpy = vi.fn((opts: RegisterMergedDocumentRagToolsOpts) =>
+      registerMergedDocumentRagTools(opts),
+    );
+
+    state = new AppState();
+    state.db = db;
+    state.tokenManager = new TokenManager(db);
+    state.ragRuntime = {
+      decryptConfig: (value: string) => value,
+      documentAdapterDeps: deps,
+      ragCore: { registerMergedDocumentRagTools: registerSpy },
+    } as unknown as NonNullable<AppState['ragRuntime']>;
+
+    const profiles = [
+      profile(ENABLED, 'kb-a', ['decisions'], 'Consignes fictives A : citer les chemins.'),
+      profile(OTHER, 'kb-b', null, 'Consignes fictives B.'),
+    ];
+    state.serveProfiles = Object.fromEntries(profiles.map((p) => [p.name, p]));
+    for (const p of profiles) state.activeProfileNames.add(p.name);
+    // Same profile name under another tenant: a distinct profile identity.
+    db.raw
+      .prepare("INSERT OR REPLACE INTO profiles (key, data, tenant_id) VALUES ('main', ?, 'acme')")
+      .run(JSON.stringify({ profiles: { [ENABLED]: profile(ENABLED, 'kb-acme', null) } }));
+
+    const app = express();
+    app.use(express.json());
+    registerServeRoute(app, state);
+    listener = await new Promise<Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+    sourceAdapterRegistry.unregister(ADAPTER_TYPE);
+    db.close();
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  function profile(
+    name: string,
+    sourceId: string,
+    allowedFolders: string[] | null,
+    aiInstructions?: string,
+  ): ServeProfile {
+    return {
+      name,
+      label: name,
+      authMode: 'token',
+      sources: [sourceId],
+      scopes: {
+        [sourceId]: allowedFolders
+          ? { kind: 'document', mode: 'allowList', allowedFolders, allowedDocuments: [] }
+          : { kind: 'document', mode: 'allowAll', allowedFolders: [], allowedDocuments: [] },
+      },
+      ...(aiInstructions !== undefined ? { aiInstructions } : {}),
+    } as ServeProfile;
+  }
+
+  function token(profileName: string, tenantId = 'default'): string {
+    return state.tokenManager!.generateToken(profileName, 'fixture', tenantId)._plaintextToken;
+  }
+
+  function enable(): void {
+    vi.stubEnv(SKILLS_PROTOTYPE_ENV, ENABLED);
+  }
+
+  async function modernClient(mcpPath: string, bearer: string) {
+    const { Client: ModernClient, StreamableHTTPClientTransport: ModernTransport } =
+      await import('@modelcontextprotocol/client');
+    const client = new ModernClient(
+      { name: 'modern-client', version: '1.0.0' },
+      { versionNegotiation: { mode: { pin: MODERN } } },
+    );
+    await client.connect(
+      new ModernTransport(new URL(`${origin}${mcpPath}`), {
+        requestInit: { headers: { Authorization: `Bearer ${bearer}` } },
+      }),
+    );
+    return client;
+  }
+
+  async function legacyClient(mcpPath: string, bearer: string) {
+    const client = new Client({ name: 'legacy-client', version: '1.0.0' });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${origin}${mcpPath}`), {
+        requestInit: { headers: { Authorization: `Bearer ${bearer}` } },
+      }),
+    );
+    return client;
+  }
+
+  /** Parses the single JSON text block every rag_* handler returns. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw tool payloads
+  function payload(result: unknown): Record<string, any> {
+    const [block] = (result as { content: Array<{ type: string; text: string }> }).content;
+    return JSON.parse(block.text);
+  }
+
+  describe('opt-in 2026-07-28 connection', () => {
+    it('exposes rag_search and rag_get_document with the legacy descriptions and schemas', async () => {
+      const legacy = await legacyClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const legacyTools = new Map((await legacy.listTools()).tools.map((t) => [t.name, t]));
+      const legacyInstructions = legacy.getInstructions();
+      await legacy.close();
+
+      enable();
+      const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name).sort()).toEqual([...SKILLS_PROTOTYPE_DOCUMENT_TOOLS].sort());
+      for (const tool of tools) {
+        const before = legacyTools.get(tool.name)!;
+        expect(tool.description).toBe(before.description);
+        expect(tool.description).toContain('Consignes fictives A');
+        expect(tool.inputSchema.properties).toEqual(before.inputSchema.properties);
+        expect(tool.inputSchema.required ?? []).toEqual(before.inputSchema.required ?? []);
+      }
+      expect(client.getInstructions()).toBe(legacyInstructions);
+      expect(client.getInstructions()).toBe(
+        buildMcpServerInstructions(state.serveProfiles[ENABLED], ENABLED, 'default'),
+      );
+      await client.close();
+    });
+
+    it('rag_search runs the Calame handler: profile source, allowed folder, masking', async () => {
+      enable();
+      const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const result = payload(
+        await client.callTool({ name: 'rag_search', arguments: { query: 'stockage Atlas' } }),
+      );
+      expect(result.chunks.map((c: { documentId: string }) => c.documentId)).toEqual(['doc-a1']);
+      const [chunk] = result.chunks;
+      expect(chunk.sourceName).toBe('KB A');
+      expect(chunk.folder).toBe('decisions');
+      expect(chunk.text).toContain('Décision actée le 2026-03-12');
+      expect(chunk.text).not.toContain(FICTIVE_EMAIL);
+      for (const leaked of ['CSV', 'JSON', 'XML'])
+        expect(JSON.stringify(result)).not.toContain(leaked);
+
+      // A source outside the profile cannot be targeted by name.
+      const foreign = payload(
+        await client.callTool({
+          name: 'rag_search',
+          arguments: { query: 'stockage Atlas', source: 'KB B' },
+        }),
+      );
+      expect(foreign.error).toContain('Unknown source "KB B"');
+      await client.close();
+
+      expect(registerSpy).toHaveBeenCalled();
+      for (const [opts] of registerSpy.mock.calls) {
+        expect(opts.tenantId).toBe('default');
+        expect(opts.sources.map((s: { source: { id: string } }) => s.source.id)).toEqual(['kb-a']);
+      }
+      expect(deps.searchIndex.search).toHaveBeenCalledWith(
+        'kb-a',
+        'stockage Atlas',
+        expect.objectContaining({ tenantId: 'default' }),
+      );
+    });
+
+    it('rag_get_document runs the Calame handler: profile source, allowed folder, tenant, masking', async () => {
+      enable();
+      const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const get = async (documentId: string) =>
+        payload(await client.callTool({ name: 'rag_get_document', arguments: { documentId } }));
+
+      const doc = await get('doc-a1');
+      expect(doc).toMatchObject({ id: 'doc-a1', name: 'adr-007-stockage.md', sourceName: 'KB A' });
+      expect(doc.text).toContain('Décision actée le 2026-03-12');
+      expect(doc.text).not.toContain(FICTIVE_EMAIL);
+
+      expect((await get('doc-a2')).error).toContain('not accessible in this profile');
+      expect((await get('doc-b1')).error).toBe('Document "doc-b1" not found.');
+      expect((await get('doc-acme1')).error).toBe('Document "doc-acme1" not found.');
+      await client.close();
+      expect(deps.storage.getDocument).toHaveBeenCalledWith('doc-a1');
+    });
+
+    it('omits rag_get_document when the profile disables direct fetch', async () => {
+      state.serveProfiles[ENABLED] = {
+        ...state.serveProfiles[ENABLED],
+        scopes: {
+          'kb-a': {
+            kind: 'document',
+            mode: 'allowList',
+            allowedFolders: ['decisions'],
+            allowedDocuments: [],
+            directFetchDisabled: true,
+          },
+        },
+      } as ServeProfile;
+      enable();
+      const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['rag_search']);
+      await client.close();
+    });
+  });
+
+  describe('isolation', () => {
+    it('a non-enabled profile never reaches the v2 server', async () => {
+      enable();
+      await expect(modernClient(`/mcp/${OTHER}`, token(OTHER))).rejects.toThrow();
+    });
+
+    it('the same profile name under another tenant never reaches the v2 server', async () => {
+      enable();
+      await expect(modernClient(`/mcp/acme/${ENABLED}`, token(ENABLED, 'acme'))).rejects.toThrow();
+    });
+
+    it('a credential for another profile is refused before any tool runs', async () => {
+      enable();
+      await expect(modernClient(`/mcp/${ENABLED}`, token(OTHER))).rejects.toThrow();
+      expect(deps.searchIndex.search).not.toHaveBeenCalled();
+      expect(deps.storage.getDocument).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('legacy non-regression', () => {
+    async function catalogue(mcpPath: string, bearer: string) {
+      const client = await legacyClient(mcpPath, bearer);
+      const { tools } = await client.listTools();
+      const instructions = client.getInstructions();
+      const search = payload(
+        await client.callTool({ name: 'rag_search', arguments: { query: 'stockage Atlas' } }),
+      );
+      await client.close();
+      return { tools, instructions, search };
+    }
+
+    it('tools, aiInstructions and results are unchanged for every profile and tenant', async () => {
+      const targets = [
+        [`/mcp/${ENABLED}`, () => token(ENABLED)],
+        [`/mcp/${OTHER}`, () => token(OTHER)],
+        [`/mcp/acme/${ENABLED}`, () => token(ENABLED, 'acme')],
+      ] as const;
+      const before = [];
+      for (const [p, t] of targets) before.push(await catalogue(p, t()));
+      expect(before[0].tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining(['calc', 'rag_search', 'rag_list_sources', 'rag_get_document']),
+      );
+
+      enable();
+      for (const [i, [p, t]] of targets.entries()) {
+        const after = await catalogue(p, t());
+        expect(after.tools).toEqual(before[i].tools);
+        expect(after.instructions).toBe(before[i].instructions);
+        expect(after.search).toEqual(before[i].search);
+      }
+      expect(before[1].search.chunks.map((c: { documentId: string }) => c.documentId)).toEqual([
+        'doc-b1',
+      ]);
+      expect(before[2].search.chunks.map((c: { documentId: string }) => c.documentId)).toEqual([
+        'doc-acme1',
+      ]);
+    });
+  });
+});

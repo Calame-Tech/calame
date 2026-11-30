@@ -3,7 +3,7 @@
  * `registerServeRoute`.
  *
  * Fixtures only: a throwaway SQLite file, throwaway tokens, in-memory profiles
- * and the static `recherche-vault/SKILL.md` constant. The opt-in is set per test through
+ * and the static `retrouver-decision/SKILL.md` constant. The opt-in is set per test through
  * `vi.stubEnv` — no active configuration is read or written.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,10 +25,13 @@ import { TokenManager } from '../../token.js';
 import { registerServeRoute } from '../serve.js';
 import { buildMcpServerInstructions } from '../../profile-ai-instructions.js';
 import { SKILLS_PROTOTYPE_ENV, SKILLS_PROTOTYPE_SUPPORTED } from '../serve/skills-prototype.js';
-import { RECHERCHE_VAULT_SKILL_MD } from '../serve/skills-fixture.js';
+import {
+  RETROUVER_DECISION_SKILL_DESCRIPTION,
+  RETROUVER_DECISION_SKILL_MD,
+} from '../serve/skills-retrouver-decision.js';
 
 const MODERN = '2026-07-28';
-const SKILL_URI = 'skill://recherche-vault/SKILL.md';
+const SKILL_URI = 'skill://retrouver-decision/SKILL.md';
 const ENABLED = 'skills-test';
 const OTHER = 'other-profile';
 
@@ -40,7 +43,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
   let state: AppState;
   let listener: Server;
   let origin: string;
-  const fixture = RECHERCHE_VAULT_SKILL_MD;
+  const fixture = RETROUVER_DECISION_SKILL_MD;
 
   beforeEach(async () => {
     vi.stubEnv(SKILLS_PROTOTYPE_ENV, '');
@@ -170,7 +173,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
     ] as const) {
       const r = await modern(mcpPath, bearer, method, params);
       expect(r.json?.result, `${method} on ${mcpPath}`).toBeUndefined();
-      expect(r.text).not.toContain('recherche-vault');
+      expect(r.text).not.toContain('retrouver-decision');
       expect(r.text).not.toContain('io.modelcontextprotocol/skills');
     }
   }
@@ -204,14 +207,14 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
       expect(skills.supported).toBe(true);
       expect(skills.directoryRead).toBe(false);
       const listing = await skills.list();
-      expect(listing.skills.map((s) => s.frontmatter.name)).toEqual(['recherche-vault']);
+      expect(listing.skills.map((s) => s.frontmatter.name)).toEqual(['retrouver-decision']);
       const file = await skills.read(listing.skills[0]);
       expect(file.verified).toBe(true);
       expect(file.text).toBe(fixture);
       await client.close();
     });
 
-    it('skills/list returns exactly recherche-vault and skills/get the same entry', async () => {
+    it('skills/list returns exactly retrouver-decision and skills/get the same entry', async () => {
       enable();
       const bearer = token(ENABLED);
       const list = await modern(`/mcp/${ENABLED}`, bearer, 'skills/list');
@@ -219,9 +222,8 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
       const [entry] = list.json!.result.skills;
       expect(entry.uri).toBe(SKILL_URI);
       expect(entry.frontmatter).toEqual({
-        name: 'recherche-vault',
-        description:
-          'Exemple fictif de méthode de recherche documentaire. Prototype SEP-2640 statique, sans accès à un vault réel.',
+        name: 'retrouver-decision',
+        description: RETROUVER_DECISION_SKILL_DESCRIPTION,
       });
       expect(entry.resources).toHaveLength(1);
       expect(entry.resources[0].uri).toBe(SKILL_URI);
@@ -250,7 +252,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
     it('serves nothing outside the fixture, even for a guessed URI', async () => {
       enable();
       const bearer = token(ENABLED);
-      for (const uri of ['skill://recherche-vault/../../etc/passwd', 'skill://autre/SKILL.md']) {
+      for (const uri of ['skill://retrouver-decision/../../etc/passwd', 'skill://autre/SKILL.md']) {
         const r = await modern(`/mcp/${ENABLED}`, bearer, 'resources/read', { uri });
         expect(r.json?.result).toBeUndefined();
       }
@@ -320,7 +322,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype', () => 
       for (const value of [`${ENABLED},${OTHER}`, '*', `default/${ENABLED}/x`]) {
         vi.stubEnv(SKILLS_PROTOTYPE_ENV, value);
         const r = await modern(`/mcp/${ENABLED}`, token(ENABLED), 'skills/list');
-        expect(r.text).not.toContain('recherche-vault');
+        expect(r.text).not.toContain('retrouver-decision');
       }
     });
   });

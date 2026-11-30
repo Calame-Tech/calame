@@ -10,9 +10,9 @@
  *     profile keeps the legacy v1 path, so the extension is never announced there;
  *   - requires Node >= 20 (the v2 SDK's engine floor; it relies on
  *     `globalThis.crypto` for the manifest digests) — inert on older runtimes;
- *   - serves one static fixture, `recherche-vault/SKILL.md`, embedded as a
- *     constant in `skills-fixture.ts`. The skill name is a label: it grants no
- *     vault access;
+ *   - serves one static skill, `retrouver-decision/SKILL.md` (« Retrouver une
+ *     décision et la sourcer »), embedded as a constant in
+ *     `skills-retrouver-decision.ts`. It is a method only: it grants no access;
  *   - on the same connection, re-exposes the document tools in
  *     {@link SKILLS_PROTOTYPE_DOCUMENT_TOOLS} that `registerToolsViaAdapters`
  *     already registered on the profile's v1 server: same description (incl.
@@ -29,14 +29,17 @@ import type { RegisteredTool as LegacyRegisteredTool } from '@modelcontextprotoc
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import type { Skill } from '@modelcontextprotocol/server/ext/skills';
 import { DEFAULT_TENANT_ID } from '../../tenancy.js';
-import { RECHERCHE_VAULT_SKILL_MD } from './skills-fixture.js';
+import {
+  RETROUVER_DECISION_SKILL_MD,
+  RETROUVER_DECISION_SKILL_NAME,
+} from './skills-retrouver-decision.js';
 
 export const SKILLS_PROTOTYPE_ENV = 'CALAME_EXPERIMENTAL_SKILLS_PROFILE';
 
 /** Document tools bridged from the v1 registration onto the v2 server. */
 export const SKILLS_PROTOTYPE_DOCUMENT_TOOLS = ['rag_search', 'rag_get_document'] as const;
 
-const SKILL_NAME = 'recherche-vault';
+const SKILL_NAME = RETROUVER_DECISION_SKILL_NAME;
 const SKILL_MD_URI = `skill://${SKILL_NAME}/SKILL.md`;
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 
@@ -77,7 +80,7 @@ let fixturePromise: Promise<{ text: string; entry: Skill }> | undefined;
 function loadFixture(): Promise<{ text: string; entry: Skill }> {
   fixturePromise ??= (async () => {
     const { skillEntry } = await import('@modelcontextprotocol/server/ext/skills');
-    const text = RECHERCHE_VAULT_SKILL_MD;
+    const text = RETROUVER_DECISION_SKILL_MD;
     return { text, entry: await skillEntry(SKILL_NAME, { 'SKILL.md': text }) };
   })();
   fixturePromise.catch(() => {

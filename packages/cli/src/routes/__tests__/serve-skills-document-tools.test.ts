@@ -35,6 +35,10 @@ import {
   SKILLS_PROTOTYPE_ENV,
   SKILLS_PROTOTYPE_SUPPORTED,
 } from '../serve/skills-prototype.js';
+import {
+  RETROUVER_DECISION_SKILL_MD,
+  RETROUVER_DECISION_SKILL_NAME,
+} from '../serve/skills-retrouver-decision.js';
 
 const MODERN = '2026-07-28';
 const ENABLED = 'skills-docs';
@@ -42,7 +46,11 @@ const OTHER = 'other-docs';
 const ADAPTER_TYPE = 'test-skills-documents';
 const FICTIVE_EMAIL = 'jeanne.fictive@example.test';
 
-/** Fictitious notes: (source, folder, document) → text. */
+/**
+ * Fictitious notes: (source, folder, document) → text. `kb-a/decisions` holds
+ * the decision set of the skill: a proposal, a superseded decision and the
+ * current one.
+ */
 const NOTES = [
   {
     id: 'doc-a1',
@@ -50,7 +58,23 @@ const NOTES = [
     folder: 'decisions',
     name: 'adr-007-stockage.md',
     tenantId: 'default',
-    text: `Décision actée le 2026-03-12 : le projet Atlas (fictif) stocke ses archives en Parquet. Contact : ${FICTIVE_EMAIL}.`,
+    text: `Statut : acté. Décision actée le 2026-03-12 : le projet Atlas (fictif) stocke ses archives en Parquet. Remplace ADR-004. Contact : ${FICTIVE_EMAIL}.`,
+  },
+  {
+    id: 'doc-a3',
+    sourceId: 'kb-a',
+    folder: 'decisions',
+    name: 'adr-004-stockage.md',
+    tenantId: 'default',
+    text: 'Statut : remplacé par ADR-007 le 2026-03-12. Décision actée le 2026-02-03 : le projet Atlas (fictif) stocke ses archives en ORC.',
+  },
+  {
+    id: 'doc-a4',
+    sourceId: 'kb-a',
+    folder: 'decisions',
+    name: 'proposition-stockage-avro.md',
+    tenantId: 'default',
+    text: 'Statut : proposé, non acté. Proposition du 2026-01-20 : stocker les archives du projet Atlas (fictif) en Avro.',
   },
   {
     id: 'doc-a2',
@@ -77,6 +101,8 @@ const NOTES = [
     text: 'Note d’un autre tenant : stockage Atlas en XML.',
   },
 ] as const;
+
+const DECISION_SET = ['doc-a1', 'doc-a3', 'doc-a4'];
 
 function ragDocument(note: (typeof NOTES)[number]): RagDocument {
   return {
@@ -291,12 +317,15 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
       const result = payload(
         await client.callTool({ name: 'rag_search', arguments: { query: 'stockage Atlas' } }),
       );
-      expect(result.chunks.map((c: { documentId: string }) => c.documentId)).toEqual(['doc-a1']);
-      const [chunk] = result.chunks;
-      expect(chunk.sourceName).toBe('KB A');
-      expect(chunk.folder).toBe('decisions');
-      expect(chunk.text).toContain('Décision actée le 2026-03-12');
-      expect(chunk.text).not.toContain(FICTIVE_EMAIL);
+      expect(result.chunks.map((c: { documentId: string }) => c.documentId).sort()).toEqual(
+        DECISION_SET,
+      );
+      for (const chunk of result.chunks) {
+        expect(chunk.sourceName).toBe('KB A');
+        expect(chunk.folder).toBe('decisions');
+      }
+      expect(JSON.stringify(result)).toContain('Décision actée le 2026-03-12');
+      expect(JSON.stringify(result)).not.toContain(FICTIVE_EMAIL);
       for (const leaked of ['CSV', 'JSON', 'XML'])
         expect(JSON.stringify(result)).not.toContain(leaked);
 
@@ -357,6 +386,83 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
       const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['rag_search']);
       await client.close();
+    });
+  });
+
+  describe('skill « Retrouver une décision et la sourcer », end to end', () => {
+    it('one v2 connection discovers and reads the skill, then rag_search and rag_get_document', async () => {
+      enable();
+      const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const { SkillsClient } = await import('@modelcontextprotocol/client/ext/skills');
+
+      // 1. Discover and read the skill.
+      const skills = new SkillsClient(client);
+      expect(skills.supported).toBe(true);
+      const listing = await skills.list();
+      expect(listing.skills.map((s) => s.frontmatter.name)).toEqual([
+        RETROUVER_DECISION_SKILL_NAME,
+      ]);
+      const skill = await skills.read(listing.skills[0]);
+      expect(skill.verified).toBe(true);
+      expect(skill.text).toBe(RETROUVER_DECISION_SKILL_MD);
+
+      // 2. Search through the real Calame handler: the whole decision set, nothing else.
+      const search = payload(
+        await client.callTool({
+          name: 'rag_search',
+          arguments: { query: 'décision stockage archives Atlas' },
+        }),
+      );
+      const paths = new Map<string, string>(
+        search.chunks.map((c: { documentId: string; folder: string; fileName: string }) => [
+          c.documentId,
+          `${c.folder}/${c.fileName}`,
+        ]),
+      );
+      const found = [...paths.keys()].sort();
+      expect(found).toEqual(DECISION_SET);
+      expect(paths.get('doc-a1')).toBe('decisions/adr-007-stockage.md');
+      expect(paths.get('doc-a3')).toBe('decisions/adr-004-stockage.md');
+      expect(paths.get('doc-a4')).toBe('decisions/proposition-stockage-avro.md');
+
+      // 3. Open every candidate note: status and date are checkable in the full text.
+      const docs = new Map<string, Record<string, string>>();
+      for (const documentId of found) {
+        const doc = payload(
+          await client.callTool({ name: 'rag_get_document', arguments: { documentId } }),
+        );
+        expect(doc.error).toBeUndefined();
+        expect(doc).toMatchObject({ id: documentId, sourceName: 'KB A' });
+        expect(paths.get(documentId)).toBe(`decisions/${doc.name}`);
+        docs.set(documentId, doc);
+      }
+      expect(docs.get('doc-a1')!.text).toContain('Statut : acté. Décision actée le 2026-03-12');
+      expect(docs.get('doc-a1')!.text).not.toContain(FICTIVE_EMAIL);
+      expect(docs.get('doc-a3')!.text).toContain('Statut : remplacé par ADR-007 le 2026-03-12');
+      expect(docs.get('doc-a4')!.text).toContain('Statut : proposé, non acté');
+      await client.close();
+
+      expect(deps.searchIndex.search).toHaveBeenCalledTimes(1);
+      expect(deps.storage.getDocument).toHaveBeenCalledTimes(DECISION_SET.length);
+    });
+
+    it('the skill prescribes the method and grants no right', () => {
+      for (const required of [
+        'rag_search',
+        'rag_get_document',
+        'date',
+        'statut',
+        'actée',
+        'proposée',
+        'remplacée',
+        'chemin',
+        'mot pour mot',
+        'Contradiction',
+        'Preuve insuffisante',
+        'ne donne aucun droit',
+      ]) {
+        expect(RETROUVER_DECISION_SKILL_MD).toContain(required);
+      }
     });
   });
 

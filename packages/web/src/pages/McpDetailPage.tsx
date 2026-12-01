@@ -11,6 +11,7 @@ import { buildMcpPath } from '../lib/mcp-url.js';
 import { Breadcrumb } from '../components/ui/index.js';
 import HelpTip from '../components/HelpTip.js';
 import AiInstructionsEditor from '../components/AiInstructionsEditor.js';
+import SkillsSection from '../components/SkillsSection.js';
 import AiSettingsAssignment from '../components/AiSettingsAssignment.js';
 import ConnectClaudeDesktop from '../components/ConnectClaudeDesktop.js';
 import ExposeTunnel from '../components/ExposeTunnel.js';
@@ -961,6 +962,9 @@ function McpDetailView({
             })
           }
         />
+
+        {/* Per-profile MCP skills (text only, drafts until the runtime is wired) */}
+        <SkillsSection profileName={profileName} />
 
         {/* Current access mode + fold for the advanced options. The open-access
             warning stays outside the fold so it is always visible. */}

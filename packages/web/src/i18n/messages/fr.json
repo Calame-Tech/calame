@@ -260,6 +260,52 @@
         "tooLong": "Les consignes sont limitées à {max} caractères ({count} saisis). Raccourcissez-les : rien n'a été enregistré.",
         "saveFailed": "Échec de l'enregistrement des consignes. Rien n'a été modifié."
       }
+    },
+    "skills": {
+      "heading": "Skills",
+      "hint": "Facultatif. Procédures en texte (Markdown) propres à ce profil MCP : un slug, un nom, une description et des instructions. Aucun script ni pièce jointe.",
+      "notWired": "Brouillons uniquement : la publication des skills vers les clients MCP n'est pas encore disponible. Aucun skill n'est servi aux clients pour l'instant.",
+      "loading": "Chargement des skills...",
+      "empty": "Aucun skill pour ce profil.",
+      "importHint": "Import : un unique fichier SKILL.md en texte (≤ {max} Kio). Pas de zip, de script ni de pièce jointe.",
+      "created": "Brouillon créé.",
+      "saved": "Brouillon enregistré (non publié).",
+      "status": {
+        "draft": "Brouillon",
+        "published": "Publié",
+        "disabled": "Désactivé"
+      },
+      "create": {
+        "template": "Ajouter depuis le modèle « Retrouver une décision »",
+        "import": "Importer un SKILL.md",
+        "markdown": "Saisir en Markdown"
+      },
+      "editor": {
+        "newTitle": "Nouveau skill (Markdown libre)",
+        "editTitle": "Modifier le brouillon",
+        "name": "Nom (≤ {max} caractères)",
+        "slug": "Slug (minuscules, chiffres et tirets, ≤ {max} caractères)",
+        "description": "Description (≤ {max} caractères)",
+        "instructions": "Instructions en Markdown (≤ {max} caractères)",
+        "saveDraft": "Enregistrer le brouillon",
+        "saving": "Enregistrement...",
+        "close": "Fermer"
+      },
+      "errors": {
+        "loadFailed": "Impossible de charger les skills de ce profil.",
+        "createFailed": "Échec de la création du skill. Rien n'a été créé.",
+        "saveFailed": "Échec de l'enregistrement du skill. Rien n'a été modifié.",
+        "skill_slug_invalid": "Slug invalide : lettres minuscules (a-z), chiffres et tirets simples uniquement, sans tiret au début ni à la fin.",
+        "skill_slug_taken": "Ce slug est déjà utilisé par un autre skill de ce profil.",
+        "skill_name_invalid": "Nom invalide : il est obligatoire et tient sur une seule ligne.",
+        "skill_description_invalid": "Description invalide : elle est obligatoire.",
+        "skill_instructions_invalid": "Instructions invalides : elles sont obligatoires.",
+        "skill_too_long": "Le champ « {field} » dépasse la limite autorisée. Rien n'a été enregistré.",
+        "skill_import_invalid": "Import refusé : un unique fichier texte nommé SKILL.md est attendu, avec un en-tête name/description valide.",
+        "skill_import_too_large": "Import refusé : le fichier SKILL.md dépasse la taille autorisée.",
+        "skill_limit_reached": "Nombre maximal de skills atteint pour ce profil.",
+        "skill_not_found": "Ce skill n'existe plus pour ce profil."
+      }
     }
   },
   "configurationDetail": {

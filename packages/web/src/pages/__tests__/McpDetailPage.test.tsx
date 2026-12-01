@@ -115,6 +115,19 @@ describe('McpDetailPage', () => {
     ]);
   });
 
+  it('shows the Skills section right after "AI instructions", loading this profile\'s skills', async () => {
+    const fetchMock = installFetchMock();
+    renderPage();
+    await flushEffects();
+    const ai = screen.getByTestId('ai-instructions-section');
+    const skills = screen.getByTestId('skills-section');
+    expect(ai.nextElementSibling).toBe(skills);
+    expect(skills.textContent).toContain('Skills');
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input) === '/api/profiles/default/skills'),
+    ).toBe(true);
+  });
+
   it('moves the AI client/settings UI to its own "Connect" tab, out of "Exposed Data"', async () => {
     renderPage();
     await flushEffects();

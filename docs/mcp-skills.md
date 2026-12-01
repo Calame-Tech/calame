@@ -1,0 +1,107 @@
+# MCP Skills V1 — per-profile skills (admin API and runtime contract)
+
+Status: **storage and admin API delivered; runtime NOT wired.** No skill is
+served to MCP clients yet. Publication waits for CALAME-15 (tool parity of the
+modern MCP transport) and for the runtime wiring described below.
+
+A skill is **text only**: a slug, a display name, a description and Markdown
+instructions. No script, archive, attachment, global catalog or client-side
+installation.
+
+## Data model
+
+Table `profile_skills` (migration v20), module `packages/cli/src/profile-skills.ts`.
+
+| Field | Notes |
+| --- | --- |
+| `tenant_id`, `profile_name` | Scope. Every read/write binds both. |
+| `slug` | `^[a-z0-9]+(?:-[a-z0-9]+)*$`, ≤ 64 chars, unique per (tenant, profile). |
+| `name` | single line, ≤ 120 chars. |
+| `description` | ≤ 1,024 chars. |
+| `instructions` | Markdown, ≤ 20,000 chars. |
+| `status` | `draft` \| `published` \| `disabled`. |
+| `origin` | `template` \| `import` \| `markdown`. |
+| `published_at`, `disabled_at` | set by the transitions. |
+
+Other limits: an imported `SKILL.md` is ≤ 64 KiB (UTF-8 bytes); at most 50
+skills per profile. Lengths are counted after trimming; over a limit the input
+is refused, never truncated. Invalid input never creates nor alters a skill.
+
+## States and transitions
+
+```
+create / edit ──► draft ──publish──► published ──disable──► disabled
+                    ▲                    │                     │
+                    └──── edit content ──┴──── edit content ───┘
+disabled ──publish──► published
+```
+
+- Creation (any mode) always yields a `draft`; a client-sent `status` is ignored.
+- `publish`: `draft | disabled → published`. `disable`: `published → disabled`.
+  Any other transition is refused (`skill_transition_invalid`).
+- A real content change on a `published` or `disabled` skill puts it back to
+  `draft`: it must be published again. Saving a draft never publishes it.
+
+## Admin API
+
+All routes are behind the admin session middleware **and** re-check an active
+admin session in the handler (401 without session, 403 for a non-admin). The
+tenant is resolved with `getTenantId(req)`; the profile must exist in that
+tenant's profile blob (404 otherwise). A skill of another profile or tenant
+answers 404 exactly like an unknown id.
+
+| Method & path | Body | Success |
+| --- | --- | --- |
+| `GET /api/profiles/:name/skills` | — | `{ skills, limits, runtime }` |
+| `GET /api/profiles/:name/skills/:id` | — | `{ skill, runtime }` |
+| `POST /api/profiles/:name/skills` | `{ mode: 'template' }` (« Retrouver une décision ») | 201 `{ skill }` |
+| | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 |
+| | `{ mode: 'markdown', slug, name, description, instructions }` | 201 |
+| `PATCH /api/profiles/:name/skills/:id` | any of `slug`, `name`, `description`, `instructions` | `{ skill }` |
+| `POST /api/profiles/:name/skills/:id/publish` | — | 409 `skill_publication_unavailable` (see below) |
+| `POST /api/profiles/:name/skills/:id/disable` | — | 409 `skill_publication_unavailable` |
+
+`runtime` is `{ wired: false, publicationEnabled: false }` in production. The UI
+must use it: while `wired` is `false`, never show a skill as « Publié » and
+never offer an active publish button.
+
+Errors: `{ success: false, code, field?, message }` — 400 for invalid fields or
+import (`skill_invalid`, `skill_slug_invalid`, `skill_name_invalid`,
+`skill_description_invalid`, `skill_instructions_invalid`, `skill_too_long`,
+`skill_import_invalid`), 413 `skill_import_too_large`, 409 `skill_slug_taken`,
+`skill_limit_reached`, `skill_transition_invalid`,
+`skill_publication_unavailable`, 404 `skill_not_found`.
+
+Import: exactly one object `{ filename: 'SKILL.md', content: <text> }` (an
+array, another file name, non-text or binary content is refused). The YAML
+frontmatter `name` becomes the slug, `description` the description, the first
+`# ` heading of the body the display name (fallback: the slug), the body the
+instructions.
+
+Audit: `profile.skill.created|updated|published|disabled` with the skill id,
+slug and status — never the skill text.
+
+## Runtime wiring contract (to do after CALAME-15)
+
+The transitions exist in the store (`ProfileSkillStore.transition`) and in the
+API, but the routes are registered with `publicationEnabled: false`
+(`registerProfileSkillsRoute` in `app.ts`). Turning publication on is part of
+the runtime wiring, not of this ticket.
+
+1. **Selection.** The runtime serves, for an MCP session of tenant `T` and
+   profile `P`, exactly `new ProfileSkillStore(db).listPublished({ tenantId: T,
+   profileName: P })` — never `draft` nor `disabled` skills, never another
+   profile's or tenant's skills. `T` and `P` must come from the session's
+   resolved route/auth (the same values that select the profile's tools), not
+   from client input.
+2. **Preservation of the profile's tools.** Skills are added *alongside* the
+   profile's authorized tools. Publishing, disabling or editing a skill must
+   never replace, remove nor widen the tools of the profile; a skill's text
+   grants no right. If a skill mentions a tool the profile does not allow, the
+   tool stays unavailable.
+3. **Freshness.** A transition or edit must be visible to new MCP sessions of
+   the profile without a server restart (no stale in-memory copy).
+4. **Enabling publication.** Only once 1–3 are in place and tested on the
+   modern transport: register the route with `publicationEnabled: true` and set
+   `runtime.wired` to `true`, so the UI can show the publish/disable actions
+   and the « Publié » state.

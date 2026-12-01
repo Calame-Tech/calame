@@ -13,12 +13,14 @@
  *   - serves one static skill, `retrouver-decision/SKILL.md` (« Retrouver une
  *     décision et la sourcer »), embedded as a constant in
  *     `skills-retrouver-decision.ts`. It is a method only: it grants no access;
- *   - on the same connection, re-exposes the document tools in
- *     {@link SKILLS_PROTOTYPE_DOCUMENT_TOOLS} that `registerToolsViaAdapters`
- *     already registered on the profile's v1 server: same description (incl.
- *     the aiInstructions suffix), same input schema, same handler closure — so
- *     the profile, source, folder and masking checks are the existing ones.
- *     A tool the profile does not grant is simply absent.
+ *   - on the same connection, re-exposes every enabled tool already
+ *     registered on the profile's v1 server for this request (by
+ *     `registerToolsViaAdapters` or the legacy `registerDynamicTools` path):
+ *     same name, title, description (incl. the aiInstructions suffix), input
+ *     and output schemas, annotations, `_meta` and handler closure — so the
+ *     profile, source, folder, table, scope and masking checks are the
+ *     existing ones. A tool the profile does not grant is never registered on
+ *     the v1 server, hence simply absent here too.
  *
  * `serve.ts` calls it only after authentication, rate limiting, the
  * active-profile check, configuration resolution and tool registration, and
@@ -36,7 +38,7 @@ import {
 
 export const SKILLS_PROTOTYPE_ENV = 'CALAME_EXPERIMENTAL_SKILLS_PROFILE';
 
-/** Document tools bridged from the v1 registration onto the v2 server. */
+/** Document tools the skill relies on (all v1 tools are bridged, these included). */
 export const SKILLS_PROTOTYPE_DOCUMENT_TOOLS = ['rag_search', 'rag_get_document'] as const;
 
 const SKILL_NAME = RETROUVER_DECISION_SKILL_NAME;
@@ -130,22 +132,24 @@ export async function serveSkillsPrototype(
         { name: `calame-${profileName}`, version: '2.0.0' },
         instructions ? { instructions } : undefined,
       );
-      for (const name of SKILLS_PROTOTYPE_DOCUMENT_TOOLS) {
-        const tool = registeredTools.get(name);
-        if (!tool?.enabled) continue;
+      for (const [name, tool] of registeredTools) {
+        if (!tool.enabled) continue;
+        // Same calling convention as the v1 SDK: `(args, extra)` when the tool
+        // declares an input schema, `(extra)` otherwise — the v2 SDK does the
+        // same, so the argument list is forwarded untouched.
+        const handler = tool.handler as (...a: unknown[]) => Promise<CallToolResult>;
         server.registerTool(
           name,
           {
+            title: tool.title,
             description: tool.description,
             inputSchema: tool.inputSchema as StandardSchemaWithJSON | undefined,
+            outputSchema: tool.outputSchema as StandardSchemaWithJSON | undefined,
             annotations: tool.annotations,
+            _meta: tool._meta,
           },
-          // Delegates to the Calame handler registered by `registerToolsViaAdapters`.
-          ((args: unknown, ctx: unknown) =>
-            (tool.handler as (a: unknown, c: unknown) => Promise<CallToolResult>)(
-              args,
-              ctx,
-            )) as never,
+          // Delegates to the Calame handler registered on the v1 server.
+          ((...args: unknown[]) => handler(...args)) as never,
         );
       }
       skills.attach(server);

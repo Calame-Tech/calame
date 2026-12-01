@@ -490,4 +490,101 @@ describe('profile skills admin API', () => {
       expect(edit.body.skill.status).toBe('draft');
     });
   });
+
+  describe('required tools versus the profile’s effective rights', () => {
+    const docScope = {
+      kind: 'document',
+      mode: 'allowAll',
+      allowedFolders: [],
+      allowedDocuments: [],
+    };
+
+    function seedSource(id: string, type = 'local', tenantId = 'default', deletedAt?: string) {
+      db.raw.exec(`CREATE TABLE IF NOT EXISTS rag_sources (
+        id TEXT PRIMARY KEY, type TEXT, name TEXT, config_encrypted TEXT,
+        tenant_id TEXT NOT NULL DEFAULT 'default', deleted_at TEXT
+      )`);
+      db.raw
+        .prepare(
+          'INSERT INTO rag_sources (id, type, name, config_encrypted, tenant_id, deleted_at) VALUES (?,?,?,?,?,?)',
+        )
+        .run(id, type, id, '{}', tenantId, deletedAt ?? null);
+    }
+
+    async function listAccess(profile = 'docs') {
+      const res = await request(app).get(base(profile)).set('Cookie', cookie).expect(200);
+      return res.body as {
+        skills: Array<{ requiredTools: string[]; missingTools: string[] }>;
+        toolAccess: { checkedTools: string[]; availableTools: string[] };
+      };
+    }
+
+    it('flags rag_search / rag_get_document as missing on a profile without document source', async () => {
+      await create({ mode: 'template' }).expect(201);
+      const body = await listAccess();
+      expect(body.toolAccess.availableTools).toEqual([]);
+      expect(body.skills[0].requiredTools).toEqual(['rag_search', 'rag_get_document']);
+      expect(body.skills[0].missingTools).toEqual(['rag_search', 'rag_get_document']);
+    });
+
+    it('reports no missing read tool when the profile has a live document source', async () => {
+      seedSource('vault');
+      seed({ docs: { label: 'Docs', sources: ['vault'], scopes: { vault: docScope } } });
+      await create({ mode: 'template' }).expect(201);
+      const body = await listAccess();
+      expect(body.toolAccess.availableTools).toContain('rag_search');
+      expect(body.toolAccess.availableTools).not.toContain('rag_write_document');
+      expect(body.skills[0].missingTools).toEqual([]);
+    });
+
+    it('keeps write tools missing unless documentWrite targets a local source of the profile', async () => {
+      seedSource('vault');
+      const write = { ...MARKDOWN, instructions: 'Utilise `rag_append_note` puis rag_search.' };
+      seed({ docs: { label: 'Docs', sources: ['vault'], scopes: { vault: docScope } } });
+      await create(write).expect(201);
+      expect((await listAccess()).skills[0].missingTools).toEqual(['rag_append_note']);
+
+      seed({
+        docs: {
+          label: 'Docs',
+          sources: ['vault'],
+          scopes: { vault: docScope },
+          documentWrite: { enabled: true, sources: { vault: {} } },
+        },
+      });
+      const body = await listAccess();
+      expect(body.skills[0].missingTools).toEqual([]);
+      expect(body.toolAccess.availableTools).toContain('rag_append_note');
+    });
+
+    it('never counts another tenant’s or a deleted source as a right', async () => {
+      seedSource('foreign', 'local', 'acme');
+      seedSource('gone', 'local', 'default', '2026-01-01T00:00:00Z');
+      seed({
+        docs: {
+          label: 'Docs',
+          sources: ['foreign', 'gone'],
+          scopes: { foreign: docScope, gone: docScope },
+          documentWrite: { enabled: true, sources: { foreign: {}, gone: {} } },
+        },
+      });
+      await create({ mode: 'template' }).expect(201);
+      const body = await listAccess();
+      expect(body.toolAccess.availableTools).toEqual([]);
+      expect(body.skills[0].missingTools).toEqual(['rag_search', 'rag_get_document']);
+    });
+
+    it('reading the check never changes the profile’s rights', async () => {
+      seed({ docs: { label: 'Docs' } });
+      const before = db.raw.prepare('SELECT data FROM profiles').all();
+      const { body } = await create({ mode: 'template' }).expect(201);
+      const one = await request(app)
+        .get(`${base()}/${body.skill.id}`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(one.body.skill.missingTools).toEqual(['rag_search', 'rag_get_document']);
+      expect(one.body.toolAccess.availableTools).toEqual([]);
+      expect(db.raw.prepare('SELECT data FROM profiles').all()).toEqual(before);
+    });
+  });
 });

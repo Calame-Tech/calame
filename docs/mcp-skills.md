@@ -1,6 +1,6 @@
 # MCP Skills V1 — per-profile skills (admin API and runtime contract)
 
-Status: **storage and admin API delivered; runtime NOT wired.** No skill is
+Status: **storage, admin API and admin UI delivered; runtime NOT wired.** No skill is
 served to MCP clients yet. Publication waits for CALAME-15 (tool parity of the
 modern MCP transport) and for the runtime wiring described below.
 
@@ -52,8 +52,8 @@ answers 404 exactly like an unknown id.
 
 | Method & path | Body | Success |
 | --- | --- | --- |
-| `GET /api/profiles/:name/skills` | — | `{ skills, limits, runtime }` |
-| `GET /api/profiles/:name/skills/:id` | — | `{ skill, runtime }` |
+| `GET /api/profiles/:name/skills` | — | `{ skills, limits, runtime, toolAccess }` |
+| `GET /api/profiles/:name/skills/:id` | — | `{ skill, runtime, toolAccess }` |
 | `POST /api/profiles/:name/skills` | `{ mode: 'template' }` (« Retrouver une décision ») | 201 `{ skill }` |
 | | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 |
 | | `{ mode: 'markdown', slug, name, description, instructions }` | 201 |
@@ -77,6 +77,19 @@ array, another file name, non-text or binary content is refused). The YAML
 frontmatter `name` becomes the slug, `description` the description, the first
 `# ` heading of the body the display name (fallback: the slug), the body the
 instructions.
+
+Required tools (read-only, `packages/cli/src/profile-skill-tools.ts`): the GET
+routes add `requiredTools` and `missingTools` to each skill and return
+`toolAccess: { checkedTools, availableTools }`. `requiredTools` are the checked
+tool names the description or instructions mention (whole word). V1 checks the
+document tools only (`rag_search`, `rag_list_sources`, `rag_list_folders`,
+`rag_list_documents`, `rag_get_document`, `rag_write_document`,
+`rag_append_note`); namespaced relational tools are not checked.
+`availableTools` mirrors the registration rules: read tools when the profile
+has a document scope (own `scopes` or merged configurations) on a live,
+non-deleted source of the same tenant; write tools only if additionally
+`documentWrite.enabled` lists a local source among them. Computing it never
+writes the profile; a skill grants no right.
 
 Audit: `profile.skill.created|updated|published|disabled` with the skill id,
 slug and status — never the skill text.
@@ -105,3 +118,52 @@ the runtime wiring, not of this ticket.
    modern transport: register the route with `publicationEnabled: true` and set
    `runtime.wired` to `true`, so the UI can show the publish/disable actions
    and the « Publié » state.
+
+## Admin UI (fiche Profil MCP)
+
+`packages/web/src/components/SkillsSection.tsx`, below « Consignes pour l'IA »:
+
+- list, three creation modes, editor of the four fields, persistent draft;
+- Markdown preview (`SkillMarkdownPreview.tsx`): no `rehype-raw`, `skipHtml`,
+  links limited to `http(s):`, `mailto:`, relative and anchors (others are
+  rendered as plain text), images never loaded (alt text shown);
+- missing required tools, computed live from the edited text against the
+  server's `toolAccess.availableTools` — informative only, rights unchanged;
+- an example Claude Code command (`claude -p "Applique le skill <slug> du
+  serveur MCP Calame « <profil> »."`), labelled as usable only after
+  publication and wiring;
+- while `runtime.wired` is `false`: every skill is labelled « Brouillon », a
+  « brouillon, non publié » notice is shown, and there is **no** publish or
+  disable button (not even a disabled one).
+
+## Remaining after CALAME-15 (to integrate and verify)
+
+Not done in CALAME-16 on purpose (transport scope: `serve.ts`, `routes/serve`
+and their tests are untouched):
+
+1. **Runtime selection** — in the modern transport, for the session's resolved
+   tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
+   profileName })` (SEP-2640 resources or the chosen mechanism), replacing the
+   static `skills-prototype.ts` fixture. Verify: drafts/disabled never served;
+   another profile's or tenant's skills never served; tenant/profile never
+   taken from client input.
+2. **Tool preservation** — skills are added next to the profile's tools: the
+   `tools/list` of the profile must be identical with and without published
+   skills (test on the modern transport, after CALAME-15 parity).
+3. **Freshness** — publish/disable/edit visible to new sessions without
+   restart (no cached copy), and an edit of a published skill (back to draft)
+   withdraws it.
+4. **Turn publication on** — register `registerProfileSkillsRoute(app, state,
+   { publicationEnabled: true })` in `app.ts` and return `runtime.wired: true`
+   from the routes, only once 1–3 pass.
+5. **UI actions** — then add publish/disable buttons in `SkillsSection.tsx`
+   (calling `POST …/:id/publish|disable`), the real « Publié » / « Désactivé »
+   labels (already gated on `runtime.wired`), and adjust the UI tests that
+   currently assert their absence; reword `editor.draftNotice` /
+   `example.notice`.
+6. **Required tools** — optionally refuse or warn at publication when
+   `missingTools` is not empty; extend the check to relational tools if needed
+   (namespaced names must come from the same registration logic).
+7. **End-to-end check** — after wiring, one Claude Code run against a fictitious
+   profile with a published skill (the CALAME-13 recipe is not redone here),
+   and confirm the example command wording matches how clients invoke skills.

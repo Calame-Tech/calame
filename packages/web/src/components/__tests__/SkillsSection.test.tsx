@@ -9,6 +9,16 @@ import { render, flushEffects } from '../../pages/__tests__/testUtils.js';
 import en from '../../i18n/messages/en.json' with { type: 'json' };
 import fr from '../../i18n/messages/fr.json' with { type: 'json' };
 
+const CHECKED_TOOLS = [
+  'rag_search',
+  'rag_list_sources',
+  'rag_list_folders',
+  'rag_list_documents',
+  'rag_get_document',
+  'rag_write_document',
+  'rag_append_note',
+];
+
 interface Call {
   method: string;
   url: string;
@@ -16,7 +26,13 @@ interface Call {
 }
 
 /** Stateful fake of /api/profiles/:name/skills (one profile, runtime not wired). */
-function installSkillsBackend(initial: ProfileSkillView[] = []) {
+function installSkillsBackend(
+  initial: ProfileSkillView[] = [],
+  toolAccess: { checkedTools: string[]; availableTools: string[] } = {
+    checkedTools: CHECKED_TOOLS,
+    availableTools: [],
+  },
+) {
   const skills = initial.map((s) => ({ ...s }));
   const calls: Call[] = [];
   let seq = skills.length;
@@ -40,7 +56,9 @@ function installSkillsBackend(initial: ProfileSkillView[] = []) {
     const m = /^\/api\/profiles\/([^/]+)\/skills(?:\/([^/]+))?$/.exec(url);
     if (!m) return respond(404, { success: false });
     const id = m[2] ? decodeURIComponent(m[2]) : undefined;
-    if (method === 'GET' && !id) return respond(200, { success: true, skills, runtime });
+    if (method === 'GET' && !id) {
+      return respond(200, { success: true, skills, runtime, toolAccess });
+    }
     if (method === 'POST' && !id) {
       const content =
         body?.mode === 'template'
@@ -279,5 +297,94 @@ describe('SkillsSection', () => {
       screen.getByRole('button', { name: 'Ajouter depuis le modèle « Retrouver une décision »' }),
     ).toBeTruthy();
     expect(screen.getByText(fr.mcpDetail.skills.empty)).toBeTruthy();
+  });
+
+  describe('preview, missing tools and example command', () => {
+    it('previews the Markdown without active HTML nor dangerous link schemes', async () => {
+      installSkillsBackend([
+        sample({
+          instructions: [
+            '# Titre fictif',
+            '',
+            '<script>window.__pwned = true</script>',
+            '<img src="x" onerror="window.__pwned = true">',
+            '',
+            '[sûr](https://exemple.invalid/doc) [piège](javascript:alert(1))',
+            '[données](data:text/html;base64,PHNjcmlwdD4=) [vb](VBScript:msgbox)',
+            '![image distante](https://exemple.invalid/pixel.png)',
+          ].join('\n'),
+        }),
+      ]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+      await click(s.preview.show);
+
+      const preview = screen.getByTestId('skill-preview');
+      expect(within(preview).getByRole('heading', { name: 'Titre fictif' })).toBeTruthy();
+      expect(preview.querySelector('script, img, iframe, [onerror]')).toBeNull();
+      const links = Array.from(preview.querySelectorAll('a'));
+      expect(links.map((a) => a.getAttribute('href'))).toEqual(['https://exemple.invalid/doc']);
+      expect(links[0].getAttribute('rel')).toBe('noopener noreferrer nofollow');
+      expect(within(preview).getByText('piège').closest('a')).toBeNull();
+      expect(preview.innerHTML).not.toMatch(/javascript:|data:text|vbscript:/i);
+      expect(within(preview).getByText('[image distante]')).toBeTruthy();
+      expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
+    });
+
+    it('reports the required tools the profile does not authorize, live, without changing rights', async () => {
+      const backend = installSkillsBackend(
+        [sample({ instructions: 'Utilise `rag_search` puis rag_get_document.' })],
+        { checkedTools: CHECKED_TOOLS, availableTools: ['rag_search', 'rag_list_sources'] },
+      );
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+
+      const warning = screen.getByTestId('skill-missing-tools');
+      expect(within(warning).getByText('rag_get_document')).toBeTruthy();
+      expect(within(warning).queryByText('rag_search')).toBeNull();
+
+      fireEvent.change(field('skill-instructions-input'), {
+        target: { value: 'Écris avec rag_write_document.' },
+      });
+      expect(
+        within(screen.getByTestId('skill-missing-tools')).getByText('rag_write_document'),
+      ).toBeTruthy();
+      fireEvent.change(field('skill-instructions-input'), { target: { value: 'rag_search' } });
+      expect(screen.queryByTestId('skill-missing-tools')).toBeNull();
+
+      // Only the skills API is read; no profile right is ever written.
+      expect(backend.calls.every((c) => c.url.startsWith('/api/profiles/docs/skills'))).toBe(true);
+      expect(backend.calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
+    });
+
+    it('shows the Claude Code command as an example only, with no publish action on a draft', async () => {
+      installSkillsBackend([sample()]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+
+      const example = screen.getByTestId('skill-example-command');
+      expect(within(example).getByText(s.example.title)).toBeTruthy();
+      expect(example.querySelector('pre')?.textContent).toBe(
+        'claude -p "Apply the ma-procedure skill from the Calame MCP server “docs”."',
+      );
+      expect(within(example).getByText(s.example.notice)).toBeTruthy();
+      expect(screen.getByTestId('skill-editor-status').textContent).toBe(s.editor.draftNotice);
+      expect(screen.queryByText(s.status.published)).toBeNull();
+      expect(screen.queryByRole('button', { name: /publish|disable/i })).toBeNull();
+    });
+
+    it('never shows « Publié » nor a publish button in French, even for a stored published skill', async () => {
+      localStorage.setItem('calame-locale', 'fr');
+      installSkillsBackend([sample({ status: 'published' })]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click(`Ma procédure /ma-procedure ${fr.mcpDetail.skills.status.draft}`);
+      expect(screen.queryByText(fr.mcpDetail.skills.status.published)).toBeNull();
+      expect(screen.queryByRole('button', { name: /publi|désactiv/i })).toBeNull();
+      expect(screen.getByText(fr.mcpDetail.skills.example.notice)).toBeTruthy();
+    });
   });
 });

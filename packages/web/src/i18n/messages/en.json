@@ -289,7 +289,8 @@
         "instructions": "Markdown instructions (≤ {max} characters)",
         "saveDraft": "Save draft",
         "saving": "Saving...",
-        "close": "Close"
+        "close": "Close",
+        "draftNotice": "Status: draft, not published. Saving does not publish; publication will be offered once MCP clients are wired to skills."
       },
       "errors": {
         "loadFailed": "Couldn't load this profile's skills.",
@@ -305,6 +306,21 @@
         "skill_import_too_large": "Import refused: the SKILL.md file exceeds the allowed size.",
         "skill_limit_reached": "Maximum number of skills reached for this profile.",
         "skill_not_found": "This skill no longer exists for this profile."
+      },
+      "preview": {
+        "show": "Preview instructions",
+        "hide": "Hide preview",
+        "hint": "Markdown preview: HTML is not interpreted and links with dangerous schemes are neutralised.",
+        "empty": "No instructions to preview."
+      },
+      "missingTools": {
+        "title": "Tools mentioned by this skill but not authorized on this profile:",
+        "hint": "A skill grants no right: these tools stay unavailable until the profile authorizes them. The profile's rights are not changed here."
+      },
+      "example": {
+        "title": "Example Claude Code command (usable only after publication and wiring):",
+        "prompt": "Apply the {slug} skill from the Calame MCP server “{profile}”.",
+        "notice": "Illustrative example: this draft is not served to MCP clients, so the command will not work until it is published and wired."
       }
     }
   },

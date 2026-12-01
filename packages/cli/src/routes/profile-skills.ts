@@ -1,7 +1,7 @@
 /**
  * Admin API for MCP Skills V1 — per (tenant, profile) skills.
  *
- *   GET    /api/profiles/:name/skills              list + limits + runtime status
+ *   GET    /api/profiles/:name/skills              list + limits + runtime status + tool access
  *   GET    /api/profiles/:name/skills/:id          one skill
  *   POST   /api/profiles/:name/skills              create a DRAFT
  *          { mode: 'template' }                              « Retrouver une décision »
@@ -43,6 +43,12 @@ import {
   type SkillResult,
   type SkillScope,
 } from '../profile-skills.js';
+import {
+  SKILL_CHECKED_TOOLS,
+  detectSkillRequiredTools,
+  missingSkillTools,
+  resolveProfileSkillTools,
+} from '../profile-skill-tools.js';
 
 const ADMIN_COOKIE = 'calame_session';
 
@@ -137,7 +143,7 @@ export function registerProfileSkillsRoute(
   async function resolveScope(
     req: Request,
     res: Response,
-  ): Promise<{ store: ProfileSkillStore; scope: SkillScope } | null> {
+  ): Promise<{ db: CalameDatabase; store: ProfileSkillStore; scope: SkillScope } | null> {
     if (!getAdminUser(req, state)) {
       res.status(403).json({ success: false, message: 'Admin access required.' });
       return null;
@@ -149,7 +155,26 @@ export function registerProfileSkillsRoute(
       res.status(404).json({ success: false, message: `Profile "${profileName}" not found.` });
       return null;
     }
-    return { store: new ProfileSkillStore(db), scope: { tenantId, profileName } };
+    return { db, store: new ProfileSkillStore(db), scope: { tenantId, profileName } };
+  }
+
+  /**
+   * Checked tools the profile effectively authorizes (read-only, never widened)
+   * and, per skill, the tools its text names and those missing on the profile.
+   */
+  function toolAccess(db: CalameDatabase, scope: SkillScope) {
+    const availableTools = resolveProfileSkillTools(db, scope.tenantId, scope.profileName);
+    return {
+      access: { checkedTools: SKILL_CHECKED_TOOLS, availableTools },
+      view: (skill: ProfileSkill) => {
+        const requiredTools = detectSkillRequiredTools(skill);
+        return {
+          ...skill,
+          requiredTools,
+          missingTools: missingSkillTools(requiredTools, availableTools),
+        };
+      },
+    };
   }
 
   /** Audit a skill change — ids, slug and status only, never the skill text. */
@@ -196,11 +221,13 @@ export function registerProfileSkillsRoute(
     handle(async (req, res) => {
       const ctx = await resolveScope(req, res);
       if (!ctx) return;
+      const tools = toolAccess(ctx.db, ctx.scope);
       res.json({
         success: true,
-        skills: ctx.store.list(ctx.scope),
+        skills: ctx.store.list(ctx.scope).map(tools.view),
         limits: SKILL_LIMITS,
         runtime: runtimeStatus(),
+        toolAccess: tools.access,
       });
     }),
   );
@@ -219,7 +246,13 @@ export function registerProfileSkillsRoute(
         });
         return;
       }
-      res.json({ success: true, skill, runtime: runtimeStatus() });
+      const tools = toolAccess(ctx.db, ctx.scope);
+      res.json({
+        success: true,
+        skill: tools.view(skill),
+        runtime: runtimeStatus(),
+        toolAccess: tools.access,
+      });
     }),
   );
 

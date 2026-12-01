@@ -289,7 +289,8 @@
         "instructions": "Instructions en Markdown (≤ {max} caractères)",
         "saveDraft": "Enregistrer le brouillon",
         "saving": "Enregistrement...",
-        "close": "Fermer"
+        "close": "Fermer",
+        "draftNotice": "État : brouillon, non publié. Enregistrer ne publie pas ; la publication sera proposée une fois le raccordement aux clients MCP livré."
       },
       "errors": {
         "loadFailed": "Impossible de charger les skills de ce profil.",
@@ -305,6 +306,21 @@
         "skill_import_too_large": "Import refusé : le fichier SKILL.md dépasse la taille autorisée.",
         "skill_limit_reached": "Nombre maximal de skills atteint pour ce profil.",
         "skill_not_found": "Ce skill n'existe plus pour ce profil."
+      },
+      "preview": {
+        "show": "Prévisualiser les instructions",
+        "hide": "Masquer la prévisualisation",
+        "hint": "Aperçu du Markdown : le HTML n'est pas interprété et les liens à schéma dangereux sont neutralisés.",
+        "empty": "Aucune instruction à prévisualiser."
+      },
+      "missingTools": {
+        "title": "Outils mentionnés par ce skill mais non autorisés sur ce profil :",
+        "hint": "Ce skill ne donne aucun droit : ces outils resteront indisponibles tant que le profil ne les autorise pas. Les droits du profil ne sont pas modifiés ici."
+      },
+      "example": {
+        "title": "Exemple de commande Claude Code (utilisable seulement après publication et raccordement) :",
+        "prompt": "Applique le skill {slug} du serveur MCP Calame « {profile} ».",
+        "notice": "Exemple indicatif : ce brouillon n'est pas servi aux clients MCP, la commande ne fonctionnera pas tant qu'il n'est pas publié et raccordé."
       }
     }
   },

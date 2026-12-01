@@ -4,13 +4,18 @@
 // instructions saved as a persistent draft through the admin API
 // (packages/cli/src/routes/profile-skills.ts, contract: docs/mcp-skills.md).
 //
-// The skill text is only shown in form fields — never rendered as HTML here.
+// The skill text is shown in form fields and in a safe Markdown preview
+// (SkillMarkdownPreview: no active HTML, no dangerous link scheme). Required
+// tools that the profile does not authorize are only reported — this section
+// never changes the profile's rights. The Claude Code command is an example,
+// usable only after publication and runtime wiring.
 // The runtime is not wired yet (CALAME-15): no publish action is offered and a
 // skill is never labelled as published while `runtime.wired` is false.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl/react';
 import { apiFetch } from '../lib/api.js';
+import SkillMarkdownPreview from './SkillMarkdownPreview.js';
 
 /** Mirrors `SKILL_LIMITS` in packages/cli/src/profile-skills.ts. */
 export const SKILL_UI_LIMITS = {
@@ -37,6 +42,23 @@ export interface ProfileSkillView {
 interface RuntimeStatus {
   wired: boolean;
   publicationEnabled: boolean;
+}
+
+/** Server-computed: tools checked in skill texts and those the profile authorizes. */
+interface ToolAccess {
+  checkedTools: string[];
+  availableTools: string[];
+}
+
+/** Checked tool names mentioned in the text (same whole-word rule as the server). */
+export function requiredSkillTools(
+  fields: { description: string; instructions: string },
+  checkedTools: readonly string[],
+): string[] {
+  const text = `${fields.description}\n${fields.instructions}`;
+  return checkedTools.filter((tool) =>
+    new RegExp(`(^|[^A-Za-z0-9_])${tool}(?![A-Za-z0-9_])`).test(text),
+  );
 }
 
 type SkillFields = Pick<ProfileSkillView, 'slug' | 'name' | 'description' | 'instructions'>;
@@ -85,6 +107,8 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
     wired: false,
     publicationEnabled: false,
   });
+  const [toolAccess, setToolAccess] = useState<ToolAccess | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   // 'new' = free Markdown creation form; a skill id = editing that skill.
@@ -113,6 +137,7 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
       const body = (await res.json().catch(() => ({}))) as {
         skills?: ProfileSkillView[];
         runtime?: RuntimeStatus;
+        toolAccess?: ToolAccess;
       };
       if (!res.ok || !Array.isArray(body.skills)) {
         setLoadError(true);
@@ -120,6 +145,13 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
       }
       setSkills(body.skills);
       if (body.runtime) setRuntime(body.runtime);
+      setToolAccess(
+        body.toolAccess &&
+          Array.isArray(body.toolAccess.checkedTools) &&
+          Array.isArray(body.toolAccess.availableTools)
+          ? body.toolAccess
+          : null,
+      );
       return body.skills;
     } catch {
       setLoadError(true);
@@ -232,6 +264,14 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
   /** Status label; never « Publié » while the runtime does not serve skills. */
   const statusLabel = (status: SkillStatus) =>
     runtime.wired ? t(`status.${status}`) : t('status.draft');
+
+  const missingTools = toolAccess
+    ? requiredSkillTools(fields, toolAccess.checkedTools).filter(
+        (tool) => !toolAccess.availableTools.includes(tool),
+      )
+    : [];
+  const exampleSlug = fields.slug.trim() || 'mon-skill';
+  const exampleCommand = `claude -p "${t('example.prompt', { slug: exampleSlug, profile: profileName })}"`;
 
   const setField = (key: keyof SkillFields) => (value: string) => {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -392,6 +432,55 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
               className={`${inputClass} font-mono`}
             />
           </div>
+          <div>
+            <button
+              type="button"
+              className={buttonClass}
+              aria-expanded={showPreview}
+              onClick={() => setShowPreview((v) => !v)}
+            >
+              {showPreview ? t('preview.hide') : t('preview.show')}
+            </button>
+            {showPreview && (
+              <div className="mt-2">
+                <p className="text-xs text-gray-500 mb-1">{t('preview.hint')}</p>
+                {fields.instructions.trim() ? (
+                  <SkillMarkdownPreview content={fields.instructions} />
+                ) : (
+                  <p className="text-xs text-gray-400">{t('preview.empty')}</p>
+                )}
+              </div>
+            )}
+          </div>
+          {missingTools.length > 0 && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+              data-testid="skill-missing-tools"
+            >
+              <p>{t('missingTools.title')}</p>
+              <ul className="mt-1 flex flex-wrap gap-1">
+                {missingTools.map((tool) => (
+                  <li key={tool}>
+                    <code className="rounded bg-gray-800 px-1 font-mono">{tool}</code>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1 text-amber-200/80">{t('missingTools.hint')}</p>
+            </div>
+          )}
+          <div data-testid="skill-example-command">
+            <p className="text-xs text-gray-400">{t('example.title')}</p>
+            <pre className="mt-1 rounded-lg bg-gray-900 p-2 font-mono text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap break-all">
+              {exampleCommand}
+            </pre>
+            <p className="text-xs text-gray-500 mt-1">{t('example.notice')}</p>
+          </div>
+          {!runtime.wired && (
+            <p className="text-xs text-gray-400" data-testid="skill-editor-status">
+              {t('editor.draftNotice')}
+            </p>
+          )}
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"

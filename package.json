@@ -63,7 +63,8 @@
       "proxy-addr": "^2.0.8",
       "handlebars": "^4.7.10",
       "@modelcontextprotocol/sdk": "^1.31.0",
-      "@azure/identity>@azure/msal-node": "^7.1.0"
+      "@azure/identity>@azure/msal-node": "^7.1.0",
+      "cross-spawn@7.x": "^7.1.0"
     }
   }
 }

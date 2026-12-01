@@ -124,7 +124,11 @@ same endpoint (`/mcp/<profile>` or `/mcp/<tenant>/<profile>`):
 
 Tests: `routes/__tests__/serve-skills-runtime.test.ts` (discovery, direct read,
 isolation, freshness, `tools/list` equality, legacy path),
-`serve-skills-tool-parity.test.ts`, `serve-skills-document-tools.test.ts`.
+`serve-skills-tool-parity.test.ts`, `serve-skills-document-tools.test.ts`, and
+`serve-skills-e2e.test.ts` (one `createApp` server: publish through the admin
+API, new SEP-2640 connection lists and reads the stored skill, `tools/list`
+unchanged, withdrawn after disable and after an edit back to draft, refused
+transition answered 409).
 
 ## Runtime wiring contract
 
@@ -180,7 +184,8 @@ API; since CALAME-17 the routes are registered with `publicationEnabled: true`
 
 ## Remaining after CALAME-15 (to integrate and verify)
 
-Items 1–5 are done (CALAME-17); 6–7 remain.
+Items 1–5 and the SDK part of 7 are done (CALAME-17); 6 and the real-client
+run of 7 remain.
 
 1. **Runtime selection** (done) — in the modern transport, for the session's resolved
    tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
@@ -205,6 +210,43 @@ Items 1–5 are done (CALAME-17); 6–7 remain.
 6. **Required tools** — optionally refuse or warn at publication when
    `missingTools` is not empty; extend the check to relational tools if needed
    (namespaced names must come from the same registration logic).
-7. **End-to-end check** — after wiring, one Claude Code run against a fictitious
-   profile with a published skill (the CALAME-13 recipe is not redone here),
-   and confirm the example command wording matches how clients invoke skills.
+7. **End-to-end check** — SDK part done (`serve-skills-e2e.test.ts`); the
+   Claude Code run follows the recipe below (not yet run in a real client).
+
+## Validation status (CALAME-17)
+
+| Level | What | Result |
+| --- | --- | --- |
+| SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20; the runtime suites are skipped on Node 18) |
+| Real client — Claude Code | recipe below | **not run**: the work was done without an interactive operator; the recipe needs normal confirmations in a live session |
+| Real client — VS Code Copilot / OpenCode | — | **not tried**: VS Code 1.147.0 (with built-in Copilot Chat) is installed, but the trial needs an interactive operator and a signed-in Copilot account, i.e. credentials, which are out of scope; OpenCode is not installed |
+| Documented compatibility only | Claude Code names a SEP-2640 skill `<server>:<frontmatter name>`; the invocation depends on the client supporting protocol 2026-07-28 and the skills extension | to be confirmed by the recipe |
+
+## Interactive recipe — Claude Code (skills only)
+
+Prerequisites: a local, throwaway Calame instance with a fictitious profile and
+token, set up as in the CALAME-13 recipe (not repeated here). No real data,
+no running instance, no permanent setting beyond the local Claude Code project.
+
+1. Admin UI, fiche Profil MCP of the profile `<profil>` → Skills: create
+   « Retrouver une décision » from the template (or a small Markdown skill).
+   Check the label « Brouillon » and the notice « n'est pas publié ».
+2. Click « Publier ». Expect the « Publié » label and the success notice;
+   reload the page: still « Publié ». Copy the command shown, e.g.
+   `/calame-<profil>:retrouver-decision`.
+3. In a terminal: `claude mcp add --transport http calame-<profil>
+   http://localhost:<port>/mcp/<profil> --header "Authorization: Bearer <token
+   fictif>"` (local scope; remove it at the end with `claude mcp remove
+   calame-<profil>`).
+4. Start `claude`, run `/mcp`: the server is connected. Type `/` and check that
+   `calame-<profil>:retrouver-decision` is proposed, then run the copied
+   command. Accept the normal tool confirmations; the answer follows the skill
+   and uses only the profile's tools.
+5. Back in the UI, click « Désactiver » (label « Désactivé »). Start a new
+   `claude` session: the command is no longer proposed (an already open session
+   may still show it from its cache; running it no longer reads the skill).
+6. Optional: publish again, edit the description and save: the UI says the
+   skill went back to draft; a new session no longer proposes it.
+
+Record for each step: OK / KO, Claude Code version, and the exact command
+wording seen in the `/` menu (to confirm or correct the example in the UI).

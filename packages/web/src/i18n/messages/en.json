@@ -273,7 +273,8 @@
       "status": {
         "draft": "Draft",
         "published": "Published",
-        "disabled": "Disabled"
+        "disabled": "Disabled",
+        "notServed": "Not served"
       },
       "create": {
         "template": "Add from the “Find a decision” template",
@@ -282,7 +283,7 @@
       },
       "editor": {
         "newTitle": "New skill (free Markdown)",
-        "editTitle": "Edit draft",
+        "editTitle": "Edit skill",
         "name": "Name (≤ {max} characters)",
         "slug": "Slug (lowercase letters, digits and hyphens, ≤ {max} characters)",
         "description": "Description (≤ {max} characters)",
@@ -290,7 +291,14 @@
         "saveDraft": "Save draft",
         "saving": "Saving...",
         "close": "Close",
-        "draftNotice": "Status: draft, not published. Saving does not publish; publication will be offered once MCP clients are wired to skills."
+        "draftNotice": "Status: draft, not published. Saving does not publish; publication will be offered once MCP clients are wired to skills.",
+        "saveBeforePublish": "Unsaved changes: save the draft before publishing.",
+        "statusNotice": {
+          "draft": "Status: draft, not published. Saving does not publish; use “Publish” to serve it to MCP clients.",
+          "published": "Status: published. Served to this profile's MCP clients; any saved change puts it back to draft.",
+          "disabled": "Status: disabled. No longer served to MCP clients; “Publish” makes it available again."
+        },
+        "unavailableNotice": "Status: {status}. Publishing is not available on this profile (see above); the draft can still be edited and saved."
       },
       "errors": {
         "loadFailed": "Couldn't load this profile's skills.",
@@ -305,7 +313,11 @@
         "skill_import_invalid": "Import refused: a single text file named SKILL.md is expected, with a valid name/description header.",
         "skill_import_too_large": "Import refused: the SKILL.md file exceeds the allowed size.",
         "skill_limit_reached": "Maximum number of skills reached for this profile.",
-        "skill_not_found": "This skill no longer exists for this profile."
+        "skill_not_found": "This skill no longer exists for this profile.",
+        "publishFailed": "Failed to publish the skill. Its status did not change.",
+        "disableFailed": "Failed to disable the skill. Its status did not change.",
+        "skill_transition_invalid": "Action refused: the skill's status does not allow it (it may have changed in the meantime). Its status did not change.",
+        "skill_publication_unavailable": "Action refused: skill publication is not enabled on this server. Nothing was published."
       },
       "preview": {
         "show": "Preview instructions",
@@ -318,9 +330,20 @@
         "hint": "A skill grants no right: these tools stay unavailable until the profile authorizes them. The profile's rights are not changed here."
       },
       "example": {
-        "title": "Example Claude Code command (usable only after publication and wiring):",
-        "prompt": "Apply the {slug} skill from the Calame MCP server “{profile}”.",
-        "notice": "Illustrative example: this draft is not served to MCP clients, so the command will not work until it is published and wired."
+        "title": "Invocation in Claude Code (interactive session, once the skill is published):",
+        "notice": "“{server}” is the name given to this profile's MCP server in Claude Code (claude mcp add {server} …). Claude Code asks for the usual confirmations before using tools.",
+        "notServed": "This skill is not published: it is not served to MCP clients and the command will not find it."
+      },
+      "published": "Skill published: it is served to new requests from this profile's MCP clients.",
+      "disabled": "Skill disabled: it is no longer served to MCP clients (a client's already-loaded cache is not purged).",
+      "savedUnpublished": "Changes saved: the skill is back to draft and no longer served to MCP clients. Publish it again to make it available.",
+      "actions": {
+        "publish": "Publish",
+        "disable": "Disable"
+      },
+      "unavailable": {
+        "profile_unauthenticated": "Publishing unavailable: this profile is open (no authentication) and its MCP server does not serve skills. Switch the profile to token, OAuth or external authentication to publish. Drafts remain editable.",
+        "node_unsupported": "Publishing unavailable: this Calame server runs a Node.js version older than 20 and cannot serve MCP skills. Drafts remain editable."
       }
     }
   },

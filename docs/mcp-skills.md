@@ -1,8 +1,9 @@
 # MCP Skills V1 — per-profile skills (admin API and runtime contract)
 
-Status: **storage, admin API and admin UI delivered; runtime NOT wired.** No skill is
-served to MCP clients yet. Publication waits for CALAME-15 (tool parity of the
-modern MCP transport) and for the runtime wiring described below.
+Status: **storage, admin API, admin UI, runtime (SEP-2640) and publication
+delivered.** The modern MCP transport serves the skills published in
+`profile_skills` for the authenticated tenant and profile (see « Runtime
+(SEP-2640) » below); the admin API and UI publish and disable them.
 
 A skill is **text only**: a slug, a display name, a description and Markdown
 instructions. No script, archive, attachment, global catalog or client-side
@@ -58,14 +59,32 @@ answers 404 exactly like an unknown id.
 | | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 |
 | | `{ mode: 'markdown', slug, name, description, instructions }` | 201 |
 | `PATCH /api/profiles/:name/skills/:id` | any of `slug`, `name`, `description`, `instructions` | `{ skill }` |
-| `POST /api/profiles/:name/skills/:id/publish` | — | 409 `skill_publication_unavailable` (see below) |
-| `POST /api/profiles/:name/skills/:id/disable` | — | 409 `skill_publication_unavailable` |
+| `POST /api/profiles/:name/skills/:id/publish` | — | `{ skill }` (`draft \| disabled → published`) |
+| `POST /api/profiles/:name/skills/:id/disable` | — | `{ skill }` (`published → disabled`) |
 
-`runtime` is `{ wired: false, publicationEnabled: false }` in production. The UI
-must use it: while `wired` is `false`, never show a skill as « Publié » and
-never offer an active publish button.
+`runtime` is `{ wired: true, publicationEnabled: true, publishable,
+unavailableReason }` in production
+(`registerProfileSkillsRoute(app, state, { publicationEnabled: true })` in
+`app.ts`). Registered without the option, the transitions answer 409
+`skill_publication_unavailable`. The UI must use it: while `wired` is `false`,
+never show a skill as « Publié » and never offer a publish button.
 
-Errors: `{ success: false, code, field?, message }` — 400 for invalid fields or
+**Publication eligibility** — one rule, `skillPublicationBlocker(authMode)` in
+`serve/skills-runtime.ts`, decides both whether the MCP endpoint serves skills
+and whether the admin API accepts a publication:
+
+- the profile is authenticated (`authMode` `token` — the default when unset —,
+  `oauth` or `external`; never `open`), and
+- the server runs Node ≥ 20 (the v2 SDK's floor).
+
+Otherwise `runtime.publishable` is `false` and `runtime.unavailableReason` is
+`profile_unauthenticated` or `node_unsupported`; `POST …/publish` answers 409
+`{ code: 'skill_publication_unavailable', reason }` and leaves the status
+unchanged. Creating and editing drafts stay possible, and `POST …/disable`
+stays allowed (to withdraw a skill published before the profile became open).
+This prevents a « Publié » state that the endpoint would not serve.
+
+Errors: `{ success: false, code, field?, reason?, message }` — 400 for invalid fields or
 import (`skill_invalid`, `skill_slug_invalid`, `skill_name_invalid`,
 `skill_description_invalid`, `skill_instructions_invalid`, `skill_too_long`,
 `skill_import_invalid`), 413 `skill_import_too_large`, 409 `skill_slug_taken`,
@@ -94,12 +113,45 @@ writes the profile; a skill grants no right.
 Audit: `profile.skill.created|updated|published|disabled` with the skill id,
 slug and status — never the skill text.
 
-## Runtime wiring contract (to do after CALAME-15)
+## Runtime (SEP-2640)
+
+`packages/cli/src/routes/serve/skills-runtime.ts`, called by `serve.ts` on the
+same endpoint (`/mcp/<profile>` or `/mcp/<tenant>/<profile>`):
+
+- every 2026-07-28 (modern) request of a profile eligible for publication
+  (see « Publication eligibility »: non-`open`, Node ≥ 20) is served by the
+  v2 SDK handler, after authentication, rate limiting, the
+  active-profile check and tool registration. 2025-era requests keep the
+  legacy v1 path, where the extension is never announced;
+- the `io.modelcontextprotocol/skills` extension (no `directoryRead`) lists
+  and reads exactly `ProfileSkillStore.listPublished({ tenantId, profileName })`
+  for the tenant/profile resolved from the route and the credential. Each skill
+  is one file, `skill://<slug>/SKILL.md`: frontmatter `name` (slug) and
+  `description`, then the stored instructions verbatim;
+- the store is read on every request (discovery and each read): no cache, no
+  restart, no per-profile server setting. A disable or an edit (back to draft)
+  withdraws the skill from later lists and reads, even on a connection already
+  open — what a client has already cached is not purged;
+- the tools are the ones registered on the v1 server for the request
+  (CALAME-15 parity) and `initialize.instructions` is the same text: a
+  published skill changes neither `tools/list` nor the rights;
+- the former static fixture (`CALAME_EXPERIMENTAL_SKILLS_PROFILE`, constant
+  `retrouver-decision`) is gone: « Retrouver une décision » is only served once
+  created from the template and published on a profile.
+
+Tests: `routes/__tests__/serve-skills-runtime.test.ts` (discovery, direct read,
+isolation, freshness, `tools/list` equality, legacy path),
+`serve-skills-tool-parity.test.ts`, `serve-skills-document-tools.test.ts`, and
+`serve-skills-e2e.test.ts` (one `createApp` server: publish through the admin
+API, new SEP-2640 connection lists and reads the stored skill, `tools/list`
+unchanged, withdrawn after disable and after an edit back to draft, refused
+transition answered 409).
+
+## Runtime wiring contract
 
 The transitions exist in the store (`ProfileSkillStore.transition`) and in the
-API, but the routes are registered with `publicationEnabled: false`
-(`registerProfileSkillsRoute` in `app.ts`). Turning publication on is part of
-the runtime wiring, not of this ticket.
+API; since CALAME-17 the routes are registered with `publicationEnabled: true`
+(`registerProfileSkillsRoute` in `app.ts`) and `runtime.wired` is `true`.
 
 1. **Selection.** The runtime serves, for an MCP session of tenant `T` and
    profile `P`, exactly `new ProfileSkillStore(db).listPublished({ tenantId: T,
@@ -129,34 +181,50 @@ the runtime wiring, not of this ticket.
   rendered as plain text), images never loaded (alt text shown);
 - missing required tools, computed live from the edited text against the
   server's `toolAccess.availableTools` — informative only, rights unchanged;
-- an example Claude Code command (`claude -p "Applique le skill <slug> du
-  serveur MCP Calame « <profil> »."`), labelled as usable only after
-  publication and wiring;
+- the exact Claude Code invocation, `/<server>:<slug>` typed in an interactive
+  session, where `<server>` is the name given to the profile's MCP server in
+  Claude Code (suggested: `calame-<profil>`, lowercased, other characters
+  replaced by `-`). Claude Code names a skill discovered through SEP-2640
+  `<server>:<frontmatter name>`, and the served `name` is the slug. A notice
+  says when the skill is not published (the command will not find it);
+- when `runtime.unavailableReason` is set (open profile, Node < 20): an FR/EN
+  notice explains the reason, « Publier » is **not** offered, drafts remain
+  editable, a stored published skill is labelled « Non servi » (never
+  « Publié ») and can still be disabled; a 409 with a `reason` shows that
+  reason as the error;
+- when `runtime.wired`, `publicationEnabled` and `publishable`: « Publier » on a draft or
+  disabled skill, « Désactiver » on a published one, the real « Brouillon » /
+  « Publié » / « Désactivé » labels and a status notice. « Publier » stays
+  disabled while the editor holds unsaved changes (the stored text is what is
+  published). Saving a real change to a published skill shows that it went
+  back to draft. A refusal (409 `skill_transition_invalid`,
+  `skill_publication_unavailable`) or a failure is shown as an FR/EN error,
+  never as a success, and the list is reloaded from the server;
 - while `runtime.wired` is `false`: every skill is labelled « Brouillon », a
   « brouillon, non publié » notice is shown, and there is **no** publish or
   disable button (not even a disabled one).
 
 ## Remaining after CALAME-15 (to integrate and verify)
 
-Not done in CALAME-16 on purpose (transport scope: `serve.ts`, `routes/serve`
-and their tests are untouched):
+Items 1–5 and 7 are done (CALAME-17; real-client run of 7 on 2026-12-01);
+6 remains.
 
-1. **Runtime selection** — in the modern transport, for the session's resolved
+1. **Runtime selection** (done) — in the modern transport, for the session's resolved
    tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
    profileName })` (SEP-2640 resources or the chosen mechanism), replacing the
    static `skills-prototype.ts` fixture. Verify: drafts/disabled never served;
    another profile's or tenant's skills never served; tenant/profile never
    taken from client input.
-2. **Tool preservation** — skills are added next to the profile's tools: the
+2. **Tool preservation** (done) — skills are added next to the profile's tools: the
    `tools/list` of the profile must be identical with and without published
    skills (test on the modern transport, after CALAME-15 parity).
-3. **Freshness** — publish/disable/edit visible to new sessions without
+3. **Freshness** (done) — publish/disable/edit visible to new sessions without
    restart (no cached copy), and an edit of a published skill (back to draft)
    withdraws it.
-4. **Turn publication on** — register `registerProfileSkillsRoute(app, state,
+4. **Turn publication on** (done) — register `registerProfileSkillsRoute(app, state,
    { publicationEnabled: true })` in `app.ts` and return `runtime.wired: true`
    from the routes, only once 1–3 pass.
-5. **UI actions** — then add publish/disable buttons in `SkillsSection.tsx`
+5. **UI actions** (done) — then add publish/disable buttons in `SkillsSection.tsx`
    (calling `POST …/:id/publish|disable`), the real « Publié » / « Désactivé »
    labels (already gated on `runtime.wired`), and adjust the UI tests that
    currently assert their absence; reword `editor.draftNotice` /
@@ -164,6 +232,44 @@ and their tests are untouched):
 6. **Required tools** — optionally refuse or warn at publication when
    `missingTools` is not empty; extend the check to relational tools if needed
    (namespaced names must come from the same registration logic).
-7. **End-to-end check** — after wiring, one Claude Code run against a fictitious
-   profile with a published skill (the CALAME-13 recipe is not redone here),
-   and confirm the example command wording matches how clients invoke skills.
+7. **End-to-end check** (done) — SDK part (`serve-skills-e2e.test.ts`) and the
+   Claude Code recipe below, run on 2026-12-01 (see « Validation status »).
+
+## Validation status (CALAME-17)
+
+| Level | What | Result |
+| --- | --- | --- |
+| SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20; the runtime suites are skipped on Node 18) |
+| Eligibility (fixtures) | API: open profile and `runtimeSupported: false` → 409 `skill_publication_unavailable` + `reason`, status unchanged, drafts editable; MCP: open profile never serves a stored published skill; shared-rule unit test (all Node versions); UI: reason shown, no « Publier », « Non servi » | pass |
+| Real client — Claude Code | recipe below, 2026-12-01, Claude Code 2.1.333 (interactive session, VS Code terminal), throwaway local instance of this branch on Node 22, token profile `test`, fictitious notes | **pass**: draft not served; after « Publier » the skill is listed and read with no restart; `/calame-test:retrouver-decision` is proposed under that exact name and runs, the answer follows the skill (profile's tools only, exact quotes, status, caveats); after « Désactiver » it is no longer served. A 2025-11-25 client gets no skills extension and keeps its tools. Limit: in non-interactive `claude -p`, the command is not found because the HTTP MCP server is still connecting when the prompt is parsed (Claude Code behaviour, not Calame) |
+| Real client — VS Code Copilot / OpenCode | — | **not tried**: no signed-in Copilot account on the test machine; OpenCode is not installed |
+| Documented compatibility only | Claude Code names a SEP-2640 skill `<server>:<frontmatter name>`; the invocation depends on the client supporting protocol 2026-07-28 and the skills extension | confirmed for Claude Code 2.1.333 (`<server>:<slug>`); other clients unverified |
+
+## Interactive recipe — Claude Code (skills only)
+
+Prerequisites: a local, throwaway Calame instance with a fictitious profile and
+token, set up as in the CALAME-13 recipe (not repeated here). No real data,
+no running instance, no permanent setting beyond the local Claude Code project.
+
+1. Admin UI, fiche Profil MCP of the profile `<profil>` → Skills: create
+   « Retrouver une décision » from the template (or a small Markdown skill).
+   Check the label « Brouillon » and the notice « n'est pas publié ».
+2. Click « Publier ». Expect the « Publié » label and the success notice;
+   reload the page: still « Publié ». Copy the command shown, e.g.
+   `/calame-<profil>:retrouver-decision`.
+3. In a terminal: `claude mcp add --transport http calame-<profil>
+   http://localhost:<port>/mcp/<profil> --header "Authorization: Bearer <token
+   fictif>"` (local scope; remove it at the end with `claude mcp remove
+   calame-<profil>`).
+4. Start `claude`, run `/mcp`: the server is connected. Type `/` and check that
+   `calame-<profil>:retrouver-decision` is proposed, then run the copied
+   command. Accept the normal tool confirmations; the answer follows the skill
+   and uses only the profile's tools.
+5. Back in the UI, click « Désactiver » (label « Désactivé »). Start a new
+   `claude` session: the command is no longer proposed (an already open session
+   may still show it from its cache; running it no longer reads the skill).
+6. Optional: publish again, edit the description and save: the UI says the
+   skill went back to draft; a new session no longer proposes it.
+
+Record for each step: OK / KO, Claude Code version, and the exact command
+wording seen in the `/` menu (to confirm or correct the example in the UI).

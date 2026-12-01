@@ -1,5 +1,5 @@
 /**
- * SEP-2640 skills prototype — tool parity on the modern (2026-07-28) path.
+ * SEP-2640 skills runtime — tool parity on the modern (2026-07-28) path.
  *
  * A mixed profile (one relational SQLite source + one document source) must
  * find on the v2 connection every tool the legacy v1 path grants it — no tool
@@ -7,9 +7,9 @@
  * refusals and the same masking.
  *
  * Fixtures only: a throwaway SQLite file holding fictitious rows, throwaway
- * tokens, in-memory profiles and an in-memory document index. The opt-in is
- * set per test through `vi.stubEnv` — no active configuration, vault or secret
- * is read or written.
+ * tokens, in-memory profiles, an in-memory document index and a throwaway
+ * `profile_skills` table — no active configuration, vault or secret is read or
+ * written.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -33,7 +33,8 @@ import { AppState } from '../../state.js';
 import { CalameDatabase } from '../../database.js';
 import { TokenManager } from '../../token.js';
 import { registerServeRoute } from '../serve.js';
-import { SKILLS_PROTOTYPE_ENV, SKILLS_PROTOTYPE_SUPPORTED } from '../serve/skills-prototype.js';
+import { SKILLS_RUNTIME_SUPPORTED } from '../serve/skills-runtime.js';
+import { ProfileSkillStore } from '../../profile-skills.js';
 
 const MODERN = '2026-07-28';
 const MIXED = 'mixed-test';
@@ -73,7 +74,7 @@ function ragDocument(note: (typeof NOTES)[number]): RagDocument {
 /** Tools the mixed profile is NOT granted (aggregate/write disabled, no join). */
 const NOT_GRANTED = ['aggregate', 'join_aggregate', 'write'];
 
-describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool parity', () => {
+describe.skipIf(!SKILLS_RUNTIME_SUPPORTED)('SEP-2640 skills runtime — tool parity', () => {
   let dir: string;
   let db: CalameDatabase;
   let state: AppState;
@@ -82,7 +83,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
   let deps: DocumentAdapterDeps;
 
   beforeEach(async () => {
-    vi.stubEnv(SKILLS_PROTOTYPE_ENV, '');
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'calame-skills-parity-'));
     db = new CalameDatabase(dir);
     state = new AppState();
@@ -174,7 +174,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await new Promise<void>((resolve) => listener.close(() => resolve()));
     sourceAdapterRegistry.unregister(ADAPTER_TYPE);
     db.close();
@@ -218,8 +217,23 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     return state.tokenManager!.generateToken(profileName, 'fixture', 'default')._plaintextToken;
   }
 
-  function enable(profileName = MIXED): void {
-    vi.stubEnv(SKILLS_PROTOTYPE_ENV, profileName);
+  /** Publishes a fictitious skill (mentioning a tool the profile lacks) on the profile. */
+  function publishSkill(profileName = MIXED): void {
+    const store = new ProfileSkillStore(db);
+    const scope = { tenantId: 'default', profileName };
+    const draft = store.create(
+      scope,
+      {
+        slug: 'methode-fictive',
+        name: 'Méthode fictive',
+        description: 'Méthode fictive qui cite aggregate et write.',
+        instructions: '# Méthode fictive\n\nUtilise `aggregate` puis `write`.',
+      },
+      'markdown',
+    );
+    if (!draft.ok) throw new Error(draft.message);
+    const published = store.transition(scope, draft.value.id, 'publish');
+    if (!published.ok) throw new Error(published.message);
   }
 
   async function modernClient(mcpPath: string, bearer: string) {
@@ -329,14 +343,13 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     return text(result);
   }
 
-  describe('mixed profile, extension enabled', () => {
+  describe('mixed profile, modern connection', () => {
     it('tools/list names match the legacy path: none missing, none added', async () => {
       const legacy = await legacyToolNames();
       // Sanity: the fixture really is mixed and restricted.
       expect(legacy).toEqual(expect.arrayContaining(['calc', 'query', 'rag_search']));
       for (const name of NOT_GRANTED) expect(legacy).not.toContain(name);
 
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       const modern = await toolNames(client);
       await client.close();
@@ -350,7 +363,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
       const before = new Map((await legacy.listTools()).tools.map((t) => [t.name, t]));
       await legacy.close();
 
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       for (const tool of (await client.listTools()).tools) {
         const ref = before.get(tool.name)!;
@@ -369,7 +381,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
       const legacyResult = await legacy.callTool({ name: 'query', arguments: args });
       await legacy.close();
 
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       const result = await client.callTool({ name: 'query', arguments: args });
       await client.close();
@@ -385,7 +396,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     });
 
     it('tools/call on calc, list_tables and describe runs the existing handlers', async () => {
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       const calc = await client.callTool({
         name: 'calc',
@@ -405,7 +415,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     });
 
     it('a tool the profile is not granted is absent and its call refused', async () => {
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       const names = await toolNames(client);
       for (const name of NOT_GRANTED) {
@@ -418,7 +427,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     });
 
     it('out-of-scope calls are refused by the existing checks', async () => {
-      enable();
       const client = await modernClient(`/mcp/${MIXED}`, token(MIXED));
       // Table outside the profile.
       const secrets = await expectRefused(client, 'query', { table: 'secrets' });
@@ -443,7 +451,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
     });
 
     it('unauthenticated or foreign-credential requests are refused before any tool runs', async () => {
-      enable();
       for (const method of ['tools/list', 'tools/call'] as const) {
         const params = method === 'tools/call' ? { name: 'calc', arguments: {} } : {};
         const anonymous = await modernRaw(undefined, method, params);
@@ -465,26 +472,29 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — tool
   });
 
   describe('legacy behaviour preserved', () => {
-    it('extension enabled for another profile: the mixed profile stays on the legacy path', async () => {
-      const before = await legacyToolNames();
-      enable(OTHER);
-      await expect(modernClient(`/mcp/${MIXED}`, token(MIXED))).rejects.toThrow();
-      expect(await legacyToolNames()).toEqual(before);
+    it('publishing a skill changes neither the modern nor the legacy tools/list', async () => {
+      const legacyBefore = await legacyToolNames();
+      const modernBefore = await modernClient(`/mcp/${MIXED}`, token(MIXED));
+      const before = (await modernBefore.listTools()).tools;
+      await modernBefore.close();
+
+      publishSkill();
+      const modernAfter = await modernClient(`/mcp/${MIXED}`, token(MIXED));
+      expect((await modernAfter.listTools()).tools).toEqual(before);
+      // The skill mentions tools the profile is not granted: they stay absent.
+      const names = await toolNames(modernAfter);
+      for (const name of NOT_GRANTED) expect(names).not.toContain(name);
+      await modernAfter.close();
+      expect(await legacyToolNames()).toEqual(legacyBefore);
     });
 
-    it('extension disabled: the targeted profile stays on the legacy path', async () => {
-      const before = await legacyToolNames();
-      await expect(modernClient(`/mcp/${MIXED}`, token(MIXED))).rejects.toThrow();
-      expect(await legacyToolNames()).toEqual(before);
-    });
-
-    it('extension enabled: 2025-era traffic on the targeted profile is unchanged', async () => {
+    it('2025-era traffic is unchanged by a published skill', async () => {
       const legacy = await legacyClient(`/mcp/${MIXED}`, token(MIXED));
       const before = (await legacy.listTools()).tools;
       const beforeQuery = await legacy.callTool({ name: 'query', arguments: { table: 'clients' } });
       await legacy.close();
 
-      enable();
+      publishSkill();
       const again = await legacyClient(`/mcp/${MIXED}`, token(MIXED));
       expect((await again.listTools()).tools).toEqual(before);
       expect(await again.callTool({ name: 'query', arguments: { table: 'clients' } })).toEqual(

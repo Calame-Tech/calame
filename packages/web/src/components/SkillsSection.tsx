@@ -7,10 +7,17 @@
 // The skill text is shown in form fields and in a safe Markdown preview
 // (SkillMarkdownPreview: no active HTML, no dangerous link scheme). Required
 // tools that the profile does not authorize are only reported — this section
-// never changes the profile's rights. The Claude Code command is an example,
-// usable only after publication and runtime wiring.
-// The runtime is not wired yet (CALAME-15): no publish action is offered and a
-// skill is never labelled as published while `runtime.wired` is false.
+// never changes the profile's rights. The Claude Code invocation shown is the
+// exact slash command (`/<server>:<slug>`) a client uses once the skill is
+// published (SEP-2640 on the profile's MCP endpoint).
+// Publish / Disable call `POST …/:id/publish|disable` and are offered only when
+// the server reports `runtime.wired` and `publicationEnabled`; a skill is never
+// labelled as published while `runtime.wired` is false, and a refusal or a
+// failure is always shown as an error, never as a success.
+// Publish is offered only when the server also reports `publishable`: the MCP
+// endpoint serves skills only on an authenticated profile under Node >= 20
+// (`unavailableReason` otherwise, explained here); drafts stay editable and a
+// stored published skill that is not served is labelled « Non servi ».
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl/react';
@@ -39,10 +46,17 @@ export interface ProfileSkillView {
   updatedAt: string;
 }
 
+type UnavailableReason = 'profile_unauthenticated' | 'node_unsupported';
+
 interface RuntimeStatus {
   wired: boolean;
   publicationEnabled: boolean;
+  /** Publish is possible: the profile's MCP endpoint serves skills. */
+  publishable?: boolean;
+  unavailableReason?: UnavailableReason | null;
 }
+
+const UNAVAILABLE_REASONS: readonly string[] = ['profile_unauthenticated', 'node_unsupported'];
 
 /** Server-computed: tools checked in skill texts and those the profile authorizes. */
 interface ToolAccess {
@@ -76,12 +90,26 @@ const KNOWN_ERROR_CODES = [
   'skill_import_too_large',
   'skill_limit_reached',
   'skill_not_found',
+  'skill_transition_invalid',
+  'skill_publication_unavailable',
 ] as const;
+
+type SkillAction = 'publish' | 'disable';
+
+/** Name suggested for the profile's MCP server in Claude Code (`claude mcp add <name> …`). */
+export function claudeCodeServerName(profileName: string): string {
+  const safe = profileName
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `calame-${safe || 'profil'}`;
+}
 
 interface ApiErrorBody {
   success?: boolean;
   code?: string;
   field?: string;
+  reason?: string;
   message?: string;
 }
 
@@ -121,6 +149,13 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
   const errorMessage = useCallback(
     (body: ApiErrorBody, fallback: string): string => {
       const code = body.code as (typeof KNOWN_ERROR_CODES)[number] | undefined;
+      if (
+        code === 'skill_publication_unavailable' &&
+        body.reason &&
+        UNAVAILABLE_REASONS.includes(body.reason)
+      ) {
+        return t(`unavailable.${body.reason as UnavailableReason}`);
+      }
       if (code && (KNOWN_ERROR_CODES as readonly string[]).includes(code)) {
         return t(`errors.${code}`, { field: body.field ?? '' });
       }
@@ -251,9 +286,14 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
         setError(errorMessage(body, t('errors.saveFailed')));
         return;
       }
+      const wasServed = skills.find((skill) => skill.id === editing)?.status === 'published';
       await load();
       openEditor(body.skill);
-      setNotice(t('saved'));
+      setNotice(
+        runtime.wired && wasServed && body.skill.status === 'draft'
+          ? t('savedUnpublished')
+          : t('saved'),
+      );
     } catch {
       setError(t('errors.saveFailed'));
     } finally {
@@ -261,17 +301,68 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
     }
   };
 
-  /** Status label; never « Publié » while the runtime does not serve skills. */
-  const statusLabel = (status: SkillStatus) =>
-    runtime.wired ? t(`status.${status}`) : t('status.draft');
+  /** POST a publish / disable transition; on success reload and reopen the skill. */
+  const transition = async (action: SkillAction) => {
+    if (!editing || editing === 'new') return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const fallback = action === 'publish' ? t('errors.publishFailed') : t('errors.disableFailed');
+    try {
+      const res = await apiFetch(`${base}/${encodeURIComponent(editing)}/${action}`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const body = (await res.json().catch(() => ({}))) as ApiErrorBody & {
+        skill?: ProfileSkillView;
+      };
+      const expected = action === 'publish' ? 'published' : 'disabled';
+      if (!res.ok || body.success === false || body.skill?.status !== expected) {
+        setError(errorMessage(body, fallback));
+        await load();
+        return;
+      }
+      await load();
+      openEditor(body.skill);
+      setNotice(action === 'publish' ? t('published') : t('disabled'));
+    } catch {
+      setError(fallback);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Why this profile's endpoint does not serve skills (null: it does).
+  const unavailableReason =
+    runtime.unavailableReason && UNAVAILABLE_REASONS.includes(runtime.unavailableReason)
+      ? runtime.unavailableReason
+      : null;
+  /** Status label; never « Publié » while the profile's endpoint does not serve skills. */
+  const statusLabel = (status: SkillStatus) => {
+    if (!runtime.wired) return t('status.draft');
+    if (status === 'published' && unavailableReason) return t('status.notServed');
+    return t(`status.${status}`);
+  };
 
   const missingTools = toolAccess
     ? requiredSkillTools(fields, toolAccess.checkedTools).filter(
         (tool) => !toolAccess.availableTools.includes(tool),
       )
     : [];
-  const exampleSlug = fields.slug.trim() || 'mon-skill';
-  const exampleCommand = `claude -p "${t('example.prompt', { slug: exampleSlug, profile: profileName })}"`;
+  const editedSkill =
+    editing && editing !== 'new' ? skills.find((skill) => skill.id === editing) : undefined;
+  const canTransition = runtime.wired && runtime.publicationEnabled && !!editedSkill;
+  const canPublish = canTransition && runtime.publishable === true && !unavailableReason;
+  // Publishing applies to the stored text: unsaved edits must be saved first.
+  const dirty =
+    !!editedSkill &&
+    (editedSkill.slug !== fields.slug ||
+      editedSkill.name !== fields.name ||
+      editedSkill.description !== fields.description ||
+      editedSkill.instructions !== fields.instructions);
+  const serverName = claudeCodeServerName(profileName);
+  const exampleSlug = editedSkill?.slug ?? (fields.slug.trim() || 'mon-skill');
+  const exampleCommand = `/${serverName}:${exampleSlug}`;
 
   const setField = (key: keyof SkillFields) => (value: string) => {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -291,6 +382,11 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
       {!runtime.wired && (
         <p className="text-xs text-amber-300/90 mb-2" data-testid="skills-not-wired">
           {t('notWired')}
+        </p>
+      )}
+      {runtime.wired && unavailableReason && (
+        <p className="text-xs text-amber-300/90 mb-2" data-testid="skills-publication-unavailable">
+          {t(`unavailable.${unavailableReason}`)}
         </p>
       )}
 
@@ -474,11 +570,29 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
             <pre className="mt-1 rounded-lg bg-gray-900 p-2 font-mono text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap break-all">
               {exampleCommand}
             </pre>
-            <p className="text-xs text-gray-500 mt-1">{t('example.notice')}</p>
+            <p className="text-xs text-gray-500 mt-1">
+              {t('example.notice', { server: serverName })}
+            </p>
+            {runtime.wired && (editedSkill?.status !== 'published' || unavailableReason) && (
+              <p className="text-xs text-amber-300/90 mt-1">{t('example.notServed')}</p>
+            )}
           </div>
-          {!runtime.wired && (
+          {!runtime.wired ? (
             <p className="text-xs text-gray-400" data-testid="skill-editor-status">
               {t('editor.draftNotice')}
+            </p>
+          ) : (
+            editedSkill && (
+              <p className="text-xs text-gray-400" data-testid="skill-editor-status">
+                {unavailableReason
+                  ? t('editor.unavailableNotice', { status: statusLabel(editedSkill.status) })
+                  : t(`editor.statusNotice.${editedSkill.status}`)}
+              </p>
+            )
+          )}
+          {canPublish && dirty && (
+            <p className="text-xs text-amber-300/90" data-testid="skill-save-before-publish">
+              {t('editor.saveBeforePublish')}
             </p>
           )}
           <div className="flex items-center justify-end gap-2">
@@ -494,6 +608,26 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
             >
               {t('editor.close')}
             </button>
+            {canTransition && editedSkill.status === 'published' && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={busy}
+                onClick={() => void transition('disable')}
+              >
+                {t('actions.disable')}
+              </button>
+            )}
+            {canPublish && editedSkill.status !== 'published' && (
+              <button
+                type="button"
+                className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium transition-all duration-200 disabled:opacity-50"
+                disabled={busy || dirty}
+                onClick={() => void transition('publish')}
+              >
+                {t('actions.publish')}
+              </button>
+            )}
             <button
               type="submit"
               disabled={busy}

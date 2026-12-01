@@ -11,7 +11,7 @@ overrides:
   '@hono/node-server': ^1.19.13
   fast-uri: '>=3.1.6'
   tar: ^7.5.19
-  ws: '>=8.21.0'
+  ws: '>=8.23.0'
   form-data: '>=4.0.6'
   nodemailer: '>=9.1.0'
   js-yaml: ^4.3.2
@@ -401,7 +401,7 @@ importers:
         version: 10.2.0
       openai:
         specifier: ^6.27.0
-        version: 6.27.0(ws@8.21.0)(zod@4.6.7)
+        version: 6.27.0(ws@8.23.1)(zod@4.6.7)
       pg:
         specifier: ^8.13.0
         version: 8.20.0
@@ -4311,7 +4311,7 @@ packages:
     resolution: {integrity: sha512-osTKySlrdYrLYTt0zjhY8yp0JUBmWDCN+Q+QxsV4xMQnnoVFpylgKGgxwN8sSdTNw0G4y+WUXs4eCMWpyDNWZQ==}
     hasBin: true
     peerDependencies:
-      ws: '>=8.21.0'
+      ws: '>=8.23.0'
       zod: ^3.25 || ^4.0
     peerDependenciesMeta:
       ws:
@@ -5404,8 +5404,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.21.0:
-    resolution: {integrity: sha512-Vsp28b7DRcimFQvrqu2Wek3z1iYxDCWqHYB8Qsnk/S4RfaCQzPGPyBNuVjJV3cd6UiKtUtp6sNM77gWvzcCH+g==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -9088,7 +9088,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.0
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     optionalDependencies:
       canvas: 2.11.2
@@ -9865,9 +9865,9 @@ snapshots:
       is-inside-container: 1.0.0
       wsl-utils: 0.1.0
 
-  openai@6.27.0(ws@8.21.0)(zod@4.6.7):
+  openai@6.27.0(ws@8.23.1)(zod@4.6.7):
     optionalDependencies:
-      ws: 8.21.0
+      ws: 8.23.1
       zod: 4.6.7
 
   option@0.2.4: {}
@@ -11105,7 +11105,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.21.0: {}
+  ws@8.23.1: {}
 
   wsl-utils@0.1.0:
     dependencies:

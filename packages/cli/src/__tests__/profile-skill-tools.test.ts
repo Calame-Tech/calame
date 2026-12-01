@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { detectSkillRequiredTools, missingSkillTools } from '../profile-skill-tools.js';
-import { getRetrouverDecisionTemplate } from '../profile-skills.js';
+import { getRetrouverDecisionTemplate } from '../routes/__tests__/fixtures/retrouver-decision-skill.js';
 
 describe('detectSkillRequiredTools', () => {
-  it('finds the tools named by the « Retrouver une décision » template', () => {
+  it('finds the tools named by the former « Retrouver une décision » model', () => {
     expect(detectSkillRequiredTools(getRetrouverDecisionTemplate())).toEqual([
       'rag_search',
       'rag_get_document',

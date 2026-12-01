@@ -21,7 +21,7 @@ Table `profile_skills` (migration v20), module `packages/cli/src/profile-skills.
 | `description` | ≤ 1,024 chars. |
 | `instructions` | Markdown, ≤ 20,000 chars. |
 | `status` | `draft` \| `published` \| `disabled`. |
-| `origin` | `template` \| `import` \| `markdown`. |
+| `origin` | `import` \| `markdown` at creation; `template` is still read for skills created from the former built-in model (no longer offered). |
 | `published_at`, `disabled_at` | set by the transitions. |
 
 Other limits: an imported `SKILL.md` is ≤ 64 KiB (UTF-8 bytes); at most 50
@@ -55,8 +55,7 @@ answers 404 exactly like an unknown id.
 | --- | --- | --- |
 | `GET /api/profiles/:name/skills` | — | `{ skills, limits, runtime, toolAccess }` |
 | `GET /api/profiles/:name/skills/:id` | — | `{ skill, runtime, toolAccess }` |
-| `POST /api/profiles/:name/skills` | `{ mode: 'template' }` (« Retrouver une décision ») | 201 `{ skill }` |
-| | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 |
+| `POST /api/profiles/:name/skills` | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 `{ skill }` |
 | | `{ mode: 'markdown', slug, name, description, instructions }` | 201 |
 | `PATCH /api/profiles/:name/skills/:id` | any of `slug`, `name`, `description`, `instructions` | `{ skill }` |
 | `POST /api/profiles/:name/skills/:id/publish` | — | `{ skill }` (`draft \| disabled → published`) |
@@ -135,9 +134,12 @@ same endpoint (`/mcp/<profile>` or `/mcp/<tenant>/<profile>`):
 - the tools are the ones registered on the v1 server for the request
   (CALAME-15 parity) and `initialize.instructions` is the same text: a
   published skill changes neither `tools/list` nor the rights;
-- the former static fixture (`CALAME_EXPERIMENTAL_SKILLS_PROFILE`, constant
-  `retrouver-decision`) is gone: « Retrouver une décision » is only served once
-  created from the template and published on a profile.
+- no skill is built in: the former static fixture
+  (`CALAME_EXPERIMENTAL_SKILLS_PROFILE`) and the « Retrouver une décision »
+  creation model are gone. Only skills imported or written in Markdown, then
+  published on a profile, are served — plus any skill already stored with the
+  legacy origin `template`, which stays readable, editable, publishable and
+  served like the others.
 
 Tests: `routes/__tests__/serve-skills-runtime.test.ts` (discovery, direct read,
 isolation, freshness, `tools/list` equality, legacy path),
@@ -175,7 +177,7 @@ API; since CALAME-17 the routes are registered with `publicationEnabled: true`
 
 `packages/web/src/components/SkillsSection.tsx`, below « Consignes pour l'IA »:
 
-- list, three creation modes, editor of the four fields, persistent draft;
+- list, two creation modes (import of a single `SKILL.md`, Markdown), editor of the four fields, persistent draft;
 - Markdown preview (`SkillMarkdownPreview.tsx`): no `rehype-raw`, `skipHtml`,
   links limited to `http(s):`, `mailto:`, relative and anchors (others are
   rendered as plain text), images never loaded (alt text shown);
@@ -251,8 +253,11 @@ Prerequisites: a local, throwaway Calame instance with a fictitious profile and
 token, set up as in the CALAME-13 recipe (not repeated here). No real data,
 no running instance, no permanent setting beyond the local Claude Code project.
 
-1. Admin UI, fiche Profil MCP of the profile `<profil>` → Skills: create
-   « Retrouver une décision » from the template (or a small Markdown skill).
+1. Admin UI, fiche Profil MCP of the profile `<profil>` → Skills: « Saisir en
+   Markdown » a small fictitious skill, e.g. slug `retrouver-decision`, name
+   « Retrouver une décision », a one-line description, and instructions such
+   as « Cherche avec `rag_search`, ouvre chaque note avec `rag_get_document`,
+   cite le chemin et le passage exact. » Save the draft.
    Check the label « Brouillon » and the notice « n'est pas publié ».
 2. Click « Publier ». Expect the « Publié » label and the success notice;
    reload the page: still « Publié ». Copy the command shown, e.g.

@@ -1,7 +1,6 @@
 // Per-profile MCP Skills V1 section (text only): list of the profile's skills,
-// three creation modes (« Retrouver une décision » template, import of a single
-// SKILL.md, free Markdown) and an editor for slug / name / description /
-// instructions saved as a persistent draft through the admin API
+// two creation modes (import of a single SKILL.md, free Markdown) and an editor
+// for slug / name / description / instructions saved as a persistent draft through the admin API
 // (packages/cli/src/routes/profile-skills.ts, contract: docs/mcp-skills.md).
 //
 // The skill text is shown in form fields and in a safe Markdown preview
@@ -426,14 +425,6 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
       )}
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={buttonClass}
-          disabled={busy}
-          onClick={() => void create({ mode: 'template' })}
-        >
-          {t('create.template')}
-        </button>
         <label
           className={`${buttonClass} cursor-pointer ${busy ? 'opacity-50 pointer-events-none' : ''}`}
         >

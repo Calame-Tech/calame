@@ -277,7 +277,6 @@
         "notServed": "Non servi"
       },
       "create": {
-        "template": "Ajouter depuis le modèle « Retrouver une décision »",
         "import": "Importer un SKILL.md",
         "markdown": "Saisir en Markdown"
       },

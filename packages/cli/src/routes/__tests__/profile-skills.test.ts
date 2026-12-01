@@ -11,7 +11,8 @@ import { CalameDatabase } from '../../database.js';
 import { AuditLog } from '../../audit.js';
 import { createAdminSessionMiddleware, createSession } from '../../session.js';
 import { registerProfileSkillsRoute } from '../profile-skills.js';
-import { SKILL_LIMITS, getRetrouverDecisionTemplate } from '../../profile-skills.js';
+import { ProfileSkillStore, SKILL_LIMITS } from '../../profile-skills.js';
+import { getRetrouverDecisionTemplate } from './fixtures/retrouver-decision-skill.js';
 import { setupAdminAndGetCookie } from './helpers.js';
 
 // The app's publish route follows the MCP runtime rule (Node >= 20): pin it as
@@ -47,6 +48,13 @@ const MARKDOWN = {
   name: 'Note fictive',
   description: 'Une description de test.',
   instructions: '# Étapes\n\nFais quelque chose de fictif.',
+};
+
+/** A small Markdown skill naming the two document read tools. */
+const RAG_READ = {
+  ...MARKDOWN,
+  slug: 'lecture-fictive',
+  instructions: 'Cherche avec `rag_search`, puis ouvre la note avec rag_get_document.',
 };
 
 describe('profile skills admin API', () => {
@@ -101,16 +109,21 @@ describe('profile skills admin API', () => {
   });
 
   describe('creation', () => {
-    it('creates a draft from the « Retrouver une décision » template', async () => {
-      const res = await create({ mode: 'template' }).expect(201);
-      const tpl = getRetrouverDecisionTemplate();
+    it('refuses the removed template mode like an unknown mode, creating nothing', async () => {
+      const res = await create({ mode: 'template' }).expect(400);
+      expect(res.body).toMatchObject({ success: false, code: 'skill_invalid', field: 'mode' });
+      expect(countRows()).toBe(0);
+    });
+
+    it('creates a draft written in Markdown', async () => {
+      const res = await create(MARKDOWN).expect(201);
       expect(res.body.skill).toMatchObject({
-        slug: tpl.slug,
-        name: tpl.name,
-        description: tpl.description,
-        instructions: tpl.instructions,
+        slug: MARKDOWN.slug,
+        name: MARKDOWN.name,
+        description: MARKDOWN.description,
+        instructions: MARKDOWN.instructions,
         status: 'draft',
-        origin: 'template',
+        origin: 'markdown',
         tenantId: 'default',
         profileName: 'docs',
         publishedAt: null,
@@ -252,7 +265,7 @@ describe('profile skills admin API', () => {
 
   describe('edition and persistence', () => {
     it('persists edits of the four fields and returns them on reload', async () => {
-      const { body } = await create({ mode: 'template' }).expect(201);
+      const { body } = await create(MARKDOWN).expect(201);
       const id = body.skill.id as string;
       const edits = {
         slug: 'decision-fictive',
@@ -556,6 +569,37 @@ describe('profile skills admin API', () => {
       expect(rowsSnapshot()).toEqual(before);
     });
 
+    it('still reads, edits and publishes a stored skill of the legacy template origin', async () => {
+      const legacy = new ProfileSkillStore(db).create(
+        { tenantId: 'default', profileName: 'docs' },
+        getRetrouverDecisionTemplate(),
+        'template',
+      );
+      if (!legacy.ok) throw new Error(legacy.message);
+      const id = legacy.value.id;
+
+      const list = await request(app).get(base()).set('Cookie', cookie).expect(200);
+      expect(list.body.skills).toHaveLength(1);
+      expect(list.body.skills[0]).toMatchObject({ id, origin: 'template', status: 'draft' });
+      const one = await request(app).get(`${base()}/${id}`).set('Cookie', cookie).expect(200);
+      expect(one.body.skill).toMatchObject({ slug: 'retrouver-decision', origin: 'template' });
+
+      const edited = await request(app)
+        .patch(`${base()}/${id}`)
+        .set('Cookie', cookie)
+        .send({ name: 'Décision fictive' })
+        .expect(200);
+      expect(edited.body.skill).toMatchObject({ name: 'Décision fictive', origin: 'template' });
+
+      const published = await request(app)
+        .post(`${base()}/${id}/publish`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(published.body.skill).toMatchObject({ status: 'published', origin: 'template' });
+      const reload = await request(app).get(`${base()}/${id}`).set('Cookie', cookie).expect(200);
+      expect(reload.body.skill).toMatchObject({ status: 'published', name: 'Décision fictive' });
+    });
+
     it('publishes, disables and puts an edited published skill back to draft, persistently', async () => {
       const { body } = await create(MARKDOWN).expect(201);
       const id = body.skill.id as string;
@@ -643,7 +687,7 @@ describe('profile skills admin API', () => {
     }
 
     it('flags rag_search / rag_get_document as missing on a profile without document source', async () => {
-      await create({ mode: 'template' }).expect(201);
+      await create(RAG_READ).expect(201);
       const body = await listAccess();
       expect(body.toolAccess.availableTools).toEqual([]);
       expect(body.skills[0].requiredTools).toEqual(['rag_search', 'rag_get_document']);
@@ -653,7 +697,7 @@ describe('profile skills admin API', () => {
     it('reports no missing read tool when the profile has a live document source', async () => {
       seedSource('vault');
       seed({ docs: { label: 'Docs', sources: ['vault'], scopes: { vault: docScope } } });
-      await create({ mode: 'template' }).expect(201);
+      await create(RAG_READ).expect(201);
       const body = await listAccess();
       expect(body.toolAccess.availableTools).toContain('rag_search');
       expect(body.toolAccess.availableTools).not.toContain('rag_write_document');
@@ -691,7 +735,7 @@ describe('profile skills admin API', () => {
           documentWrite: { enabled: true, sources: { foreign: {}, gone: {} } },
         },
       });
-      await create({ mode: 'template' }).expect(201);
+      await create(RAG_READ).expect(201);
       const body = await listAccess();
       expect(body.toolAccess.availableTools).toEqual([]);
       expect(body.skills[0].missingTools).toEqual(['rag_search', 'rag_get_document']);
@@ -700,7 +744,7 @@ describe('profile skills admin API', () => {
     it('reading the check never changes the profile’s rights', async () => {
       seed({ docs: { label: 'Docs' } });
       const before = db.raw.prepare('SELECT data FROM profiles').all();
-      const { body } = await create({ mode: 'template' }).expect(201);
+      const { body } = await create(RAG_READ).expect(201);
       const one = await request(app)
         .get(`${base()}/${body.skill.id}`)
         .set('Cookie', cookie)

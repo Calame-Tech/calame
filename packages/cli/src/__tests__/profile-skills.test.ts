@@ -3,10 +3,10 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs';
 import { CalameDatabase } from '../database.js';
+import { getRetrouverDecisionTemplate } from '../routes/__tests__/fixtures/retrouver-decision-skill.js';
 import {
   ProfileSkillStore,
   SKILL_LIMITS,
-  getRetrouverDecisionTemplate,
   nextSkillStatus,
   parseSkillImport,
   parseSkillMarkdown,
@@ -189,7 +189,7 @@ describe('SKILL.md import', () => {
     });
   });
 
-  it('builds the « Retrouver une décision » template', () => {
+  it('parses the former « Retrouver une décision » model (fixture)', () => {
     const t = getRetrouverDecisionTemplate();
     expect(t.slug).toBe('retrouver-decision');
     expect(t.name).toBe('Retrouver une décision et la sourcer');
@@ -258,7 +258,7 @@ describe('ProfileSkillStore (migration v20)', () => {
     expect(reopened.list(A)).toHaveLength(1);
   });
 
-  it('creates from the template and from an import', () => {
+  it('still stores the legacy template origin, and creates from an import', () => {
     const t = store.create(A, getRetrouverDecisionTemplate(), 'template');
     const imported = parseSkillImport({ filename: 'SKILL.md', content: SKILL_MD });
     expect(imported.ok).toBe(true);

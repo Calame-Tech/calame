@@ -6,7 +6,8 @@
  *
  * Fixtures only: a throwaway SQLite file, throwaway tokens, in-memory profiles
  * and an in-memory document index holding strictly fictitious notes. The
- * skill is the « Retrouver une décision » template, published per test in the
+ * skill is the former « Retrouver une décision » model (origin `template`, a
+ * legacy origin still served), published per test in the
  * throwaway `profile_skills` table — no active configuration, vault or secret
  * is read or written.
  */
@@ -33,15 +34,12 @@ import { TokenManager } from '../../token.js';
 import { registerServeRoute } from '../serve.js';
 import { buildMcpServerInstructions } from '../../profile-ai-instructions.js';
 import { SKILLS_RUNTIME_SUPPORTED, toSkillMarkdown } from '../serve/skills-runtime.js';
+import { ProfileSkillStore, type ProfileSkill } from '../../profile-skills.js';
 import {
   getRetrouverDecisionTemplate,
-  ProfileSkillStore,
-  type ProfileSkill,
-} from '../../profile-skills.js';
-import {
   RETROUVER_DECISION_SKILL_MD,
   RETROUVER_DECISION_SKILL_NAME,
-} from '../serve/skills-retrouver-decision.js';
+} from './fixtures/retrouver-decision-skill.js';
 
 const MODERN = '2026-07-28';
 const ENABLED = 'skills-docs';

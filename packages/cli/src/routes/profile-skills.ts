@@ -17,9 +17,9 @@
  * blob, and every store call binds both — another profile's or tenant's skill
  * answers 404 exactly like an unknown id.
  *
- * Publication is NOT wired to the MCP runtime (pending CALAME-15): the
- * transition routes answer 409 `skill_publication_unavailable` unless the
- * route is registered with `publicationEnabled: true`, which only tests do.
+ * Publication is wired to the MCP runtime (SEP-2640, `serve/skills-runtime.ts`):
+ * `app.ts` registers the route with `publicationEnabled: true`. Without that
+ * option the transition routes answer 409 `skill_publication_unavailable`.
  * Contract: docs/mcp-skills.md.
  */
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
@@ -68,8 +68,8 @@ export function skillRoutesBodyParser(): RequestHandler {
 
 export interface ProfileSkillsRouteOptions {
   /**
-   * Allow the publish / disable transitions. `false` (default, production)
-   * until the MCP runtime serves published skills (CALAME-15 + wiring).
+   * Allow the publish / disable transitions. `app.ts` passes `true`: the MCP
+   * runtime serves published skills (SEP-2640). Defaults to `false`.
    */
   publicationEnabled?: boolean;
 }
@@ -211,8 +211,8 @@ export function registerProfileSkillsRoute(
   }
 
   const runtimeStatus = () => ({
-    // Nothing in the MCP transport reads profile skills yet (CALAME-15).
-    wired: false,
+    // The modern MCP transport serves `listPublished` (serve/skills-runtime.ts).
+    wired: true,
     publicationEnabled,
   });
 

@@ -7,10 +7,13 @@
 // The skill text is shown in form fields and in a safe Markdown preview
 // (SkillMarkdownPreview: no active HTML, no dangerous link scheme). Required
 // tools that the profile does not authorize are only reported — this section
-// never changes the profile's rights. The Claude Code command is an example,
-// usable only after publication and runtime wiring.
-// The runtime is not wired yet (CALAME-15): no publish action is offered and a
-// skill is never labelled as published while `runtime.wired` is false.
+// never changes the profile's rights. The Claude Code invocation shown is the
+// exact slash command (`/<server>:<slug>`) a client uses once the skill is
+// published (SEP-2640 on the profile's MCP endpoint).
+// Publish / Disable call `POST …/:id/publish|disable` and are offered only when
+// the server reports `runtime.wired` and `publicationEnabled`; a skill is never
+// labelled as published while `runtime.wired` is false, and a refusal or a
+// failure is always shown as an error, never as a success.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl/react';
@@ -76,7 +79,20 @@ const KNOWN_ERROR_CODES = [
   'skill_import_too_large',
   'skill_limit_reached',
   'skill_not_found',
+  'skill_transition_invalid',
+  'skill_publication_unavailable',
 ] as const;
+
+type SkillAction = 'publish' | 'disable';
+
+/** Name suggested for the profile's MCP server in Claude Code (`claude mcp add <name> …`). */
+export function claudeCodeServerName(profileName: string): string {
+  const safe = profileName
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `calame-${safe || 'profil'}`;
+}
 
 interface ApiErrorBody {
   success?: boolean;
@@ -251,11 +267,47 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
         setError(errorMessage(body, t('errors.saveFailed')));
         return;
       }
+      const wasServed = skills.find((skill) => skill.id === editing)?.status === 'published';
       await load();
       openEditor(body.skill);
-      setNotice(t('saved'));
+      setNotice(
+        runtime.wired && wasServed && body.skill.status === 'draft'
+          ? t('savedUnpublished')
+          : t('saved'),
+      );
     } catch {
       setError(t('errors.saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** POST a publish / disable transition; on success reload and reopen the skill. */
+  const transition = async (action: SkillAction) => {
+    if (!editing || editing === 'new') return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    const fallback = action === 'publish' ? t('errors.publishFailed') : t('errors.disableFailed');
+    try {
+      const res = await apiFetch(`${base}/${encodeURIComponent(editing)}/${action}`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const body = (await res.json().catch(() => ({}))) as ApiErrorBody & {
+        skill?: ProfileSkillView;
+      };
+      const expected = action === 'publish' ? 'published' : 'disabled';
+      if (!res.ok || body.success === false || body.skill?.status !== expected) {
+        setError(errorMessage(body, fallback));
+        await load();
+        return;
+      }
+      await load();
+      openEditor(body.skill);
+      setNotice(action === 'publish' ? t('published') : t('disabled'));
+    } catch {
+      setError(fallback);
     } finally {
       setBusy(false);
     }
@@ -270,8 +322,19 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
         (tool) => !toolAccess.availableTools.includes(tool),
       )
     : [];
-  const exampleSlug = fields.slug.trim() || 'mon-skill';
-  const exampleCommand = `claude -p "${t('example.prompt', { slug: exampleSlug, profile: profileName })}"`;
+  const editedSkill =
+    editing && editing !== 'new' ? skills.find((skill) => skill.id === editing) : undefined;
+  const canTransition = runtime.wired && runtime.publicationEnabled && !!editedSkill;
+  // Publishing applies to the stored text: unsaved edits must be saved first.
+  const dirty =
+    !!editedSkill &&
+    (editedSkill.slug !== fields.slug ||
+      editedSkill.name !== fields.name ||
+      editedSkill.description !== fields.description ||
+      editedSkill.instructions !== fields.instructions);
+  const serverName = claudeCodeServerName(profileName);
+  const exampleSlug = editedSkill?.slug ?? (fields.slug.trim() || 'mon-skill');
+  const exampleCommand = `/${serverName}:${exampleSlug}`;
 
   const setField = (key: keyof SkillFields) => (value: string) => {
     setFields((prev) => ({ ...prev, [key]: value }));
@@ -474,11 +537,27 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
             <pre className="mt-1 rounded-lg bg-gray-900 p-2 font-mono text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap break-all">
               {exampleCommand}
             </pre>
-            <p className="text-xs text-gray-500 mt-1">{t('example.notice')}</p>
+            <p className="text-xs text-gray-500 mt-1">
+              {t('example.notice', { server: serverName })}
+            </p>
+            {runtime.wired && editedSkill?.status !== 'published' && (
+              <p className="text-xs text-amber-300/90 mt-1">{t('example.notServed')}</p>
+            )}
           </div>
-          {!runtime.wired && (
+          {!runtime.wired ? (
             <p className="text-xs text-gray-400" data-testid="skill-editor-status">
               {t('editor.draftNotice')}
+            </p>
+          ) : (
+            editedSkill && (
+              <p className="text-xs text-gray-400" data-testid="skill-editor-status">
+                {t(`editor.statusNotice.${editedSkill.status}`)}
+              </p>
+            )
+          )}
+          {canTransition && dirty && (
+            <p className="text-xs text-amber-300/90" data-testid="skill-save-before-publish">
+              {t('editor.saveBeforePublish')}
             </p>
           )}
           <div className="flex items-center justify-end gap-2">
@@ -494,6 +573,26 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
             >
               {t('editor.close')}
             </button>
+            {canTransition && editedSkill.status === 'published' && (
+              <button
+                type="button"
+                className={buttonClass}
+                disabled={busy}
+                onClick={() => void transition('disable')}
+              >
+                {t('actions.disable')}
+              </button>
+            )}
+            {canTransition && editedSkill.status !== 'published' && (
+              <button
+                type="button"
+                className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium transition-all duration-200 disabled:opacity-50"
+                disabled={busy || dirty}
+                onClick={() => void transition('publish')}
+              >
+                {t('actions.publish')}
+              </button>
+            )}
             <button
               type="submit"
               disabled={busy}

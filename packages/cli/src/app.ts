@@ -291,7 +291,7 @@ export function createApp(
   registerChatRoute(app, appState);
   registerProfilesRoute(app, appState);
   registerProfileScopesRoute(app, appState);
-  registerProfileSkillsRoute(app, appState);
+  registerProfileSkillsRoute(app, appState, { publicationEnabled: true });
   registerPiiRoute(app, appState);
   registerTokensRoute(app, appState);
   registerAuditRoute(app, appState);

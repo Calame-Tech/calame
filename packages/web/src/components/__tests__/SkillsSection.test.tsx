@@ -25,12 +25,16 @@ interface Call {
   body: Record<string, unknown> | undefined;
 }
 
-/** Stateful fake of /api/profiles/:name/skills (one profile, runtime not wired). */
+/** Stateful fake of /api/profiles/:name/skills (one profile, runtime wired by default). */
 function installSkillsBackend(
   initial: ProfileSkillView[] = [],
   toolAccess: { checkedTools: string[]; availableTools: string[] } = {
     checkedTools: CHECKED_TOOLS,
     availableTools: [],
+  },
+  runtime: { wired: boolean; publicationEnabled: boolean } = {
+    wired: true,
+    publicationEnabled: true,
   },
 ) {
   const skills = initial.map((s) => ({ ...s }));
@@ -39,7 +43,6 @@ function installSkillsBackend(
   let nextError: { status: number; body: unknown } | null = null;
   const respond = (status: number, body: unknown) =>
     ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
-  const runtime = { wired: false, publicationEnabled: false };
 
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -53,11 +56,26 @@ function installSkillsBackend(
       nextError = null;
       return respond(err.status, err.body);
     }
-    const m = /^\/api\/profiles\/([^/]+)\/skills(?:\/([^/]+))?$/.exec(url);
+    const m = /^\/api\/profiles\/([^/]+)\/skills(?:\/([^/]+))?(?:\/(publish|disable))?$/.exec(url);
     if (!m) return respond(404, { success: false });
     const id = m[2] ? decodeURIComponent(m[2]) : undefined;
+    const action = m[3];
+    if (method === 'POST' && id && action) {
+      const skill = skills.find((s) => s.id === id);
+      if (!skill) return respond(404, { success: false, code: 'skill_not_found' });
+      const allowed =
+        action === 'publish' ? skill.status !== 'published' : skill.status === 'published';
+      if (!allowed) return respond(409, { success: false, code: 'skill_transition_invalid' });
+      skill.status = action === 'publish' ? 'published' : 'disabled';
+      return respond(200, { success: true, skill: { ...skill }, runtime });
+    }
     if (method === 'GET' && !id) {
-      return respond(200, { success: true, skills, runtime, toolAccess });
+      return respond(200, {
+        success: true,
+        skills: skills.map((sk) => ({ ...sk })),
+        runtime,
+        toolAccess,
+      });
     }
     if (method === 'POST' && !id) {
       const content =
@@ -89,13 +107,16 @@ function installSkillsBackend(
         updatedAt: '2026-12-01T00:00:00.000Z',
       };
       skills.push(skill);
-      return respond(201, { success: true, skill, runtime });
+      return respond(201, { success: true, skill: { ...skill }, runtime });
     }
     if (method === 'PATCH' && id) {
       const skill = skills.find((s) => s.id === id);
       if (!skill) return respond(404, { success: false, code: 'skill_not_found' });
-      Object.assign(skill, body, { status: 'draft' });
-      return respond(200, { success: true, skill, runtime });
+      const changed = (['slug', 'name', 'description', 'instructions'] as const).some(
+        (k) => body?.[k] !== undefined && body[k] !== skill[k],
+      );
+      Object.assign(skill, body, changed ? { status: 'draft' } : {});
+      return respond(200, { success: true, skill: { ...skill }, runtime });
     }
     return respond(404, { success: false });
   });
@@ -133,6 +154,8 @@ async function click(name: string) {
 }
 
 const s = en.mcpDetail.skills;
+
+const NOT_WIRED = { wired: false, publicationEnabled: false };
 
 describe('SkillsSection', () => {
   beforeEach(() => {
@@ -278,7 +301,7 @@ describe('SkillsSection', () => {
   });
 
   it('never labels a skill « Published » nor offers a publish action while not wired', async () => {
-    installSkillsBackend([sample({ status: 'published' })]);
+    installSkillsBackend([sample({ status: 'published' })], undefined, NOT_WIRED);
     render(<SkillsSection profileName="docs" />);
     await flushEffects();
     expect(screen.getByTestId('skills-not-wired')).toBeTruthy();
@@ -359,18 +382,39 @@ describe('SkillsSection', () => {
       expect(backend.calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
     });
 
-    it('shows the Claude Code command as an example only, with no publish action on a draft', async () => {
+    it('shows the exact Claude Code invocation of the skill', async () => {
+      installSkillsBackend([sample({ status: 'published' })]);
+      render(<SkillsSection profileName="Team Docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Published');
+
+      const example = screen.getByTestId('skill-example-command');
+      expect(within(example).getByText(s.example.title)).toBeTruthy();
+      expect(example.querySelector('pre')?.textContent).toBe('/calame-team-docs:ma-procedure');
+      expect(
+        within(example).getByText(s.example.notice.replaceAll('{server}', 'calame-team-docs')),
+      ).toBeTruthy();
+      expect(within(example).queryByText(s.example.notServed)).toBeNull();
+    });
+
+    it('warns that the command will not find a skill that is not published', async () => {
       installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
       await click('Ma procédure /ma-procedure Draft');
-
       const example = screen.getByTestId('skill-example-command');
-      expect(within(example).getByText(s.example.title)).toBeTruthy();
-      expect(example.querySelector('pre')?.textContent).toBe(
-        'claude -p "Apply the ma-procedure skill from the Calame MCP server “docs”."',
+      expect(example.querySelector('pre')?.textContent).toBe('/calame-docs:ma-procedure');
+      expect(within(example).getByText(s.example.notServed)).toBeTruthy();
+      expect(screen.getByTestId('skill-editor-status').textContent).toBe(
+        s.editor.statusNotice.draft,
       );
-      expect(within(example).getByText(s.example.notice)).toBeTruthy();
+    });
+
+    it('offers no publish action on a draft while not wired', async () => {
+      installSkillsBackend([sample()], undefined, NOT_WIRED);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
       expect(screen.getByTestId('skill-editor-status').textContent).toBe(s.editor.draftNotice);
       expect(screen.queryByText(s.status.published)).toBeNull();
       expect(screen.queryByRole('button', { name: /publish|disable/i })).toBeNull();
@@ -378,13 +422,137 @@ describe('SkillsSection', () => {
 
     it('never shows « Publié » nor a publish button in French, even for a stored published skill', async () => {
       localStorage.setItem('calame-locale', 'fr');
-      installSkillsBackend([sample({ status: 'published' })]);
+      installSkillsBackend([sample({ status: 'published' })], undefined, NOT_WIRED);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
       await click(`Ma procédure /ma-procedure ${fr.mcpDetail.skills.status.draft}`);
       expect(screen.queryByText(fr.mcpDetail.skills.status.published)).toBeNull();
       expect(screen.queryByRole('button', { name: /publi|désactiv/i })).toBeNull();
-      expect(screen.getByText(fr.mcpDetail.skills.example.notice)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /publi|désactiv/i })).toBeNull();
+    });
+  });
+
+  describe('publish and disable', () => {
+    it('publishes a draft; the « Published » status persists after a reload', async () => {
+      const backend = installSkillsBackend([sample()]);
+      const { unmount } = render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+      expect(screen.queryByRole('button', { name: s.actions.disable })).toBeNull();
+      await click(s.actions.publish);
+
+      const post = backend.calls.find((c) => c.url.endsWith('/publish'));
+      expect(post).toMatchObject({ method: 'POST', url: '/api/profiles/docs/skills/sk-1/publish' });
+      expect(screen.getByText(s.published)).toBeTruthy();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.published);
+      expect(screen.getByTestId('skill-editor-status').textContent).toBe(
+        s.editor.statusNotice.published,
+      );
+      expect(screen.queryByRole('button', { name: s.actions.publish })).toBeNull();
+      expect(screen.getByRole('button', { name: s.actions.disable })).toBeTruthy();
+
+      unmount();
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.published);
+    });
+
+    it('disables a published skill; the « Disabled » status persists after a reload', async () => {
+      const backend = installSkillsBackend([sample({ status: 'published' })]);
+      const { unmount } = render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Published');
+      await click(s.actions.disable);
+
+      expect(backend.calls.some((c) => c.method === 'POST' && c.url.endsWith('/disable'))).toBe(
+        true,
+      );
+      expect(screen.getByText(s.disabled)).toBeTruthy();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.disabled);
+      expect(screen.getByRole('button', { name: s.actions.publish })).toBeTruthy();
+
+      unmount();
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.disabled);
+    });
+
+    it('editing a published skill puts it back to draft, persistently', async () => {
+      installSkillsBackend([sample({ status: 'published' })]);
+      const { unmount } = render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Published');
+      fireEvent.change(field('skill-instructions-input'), { target: { value: 'Étape révisée.' } });
+      await click(s.editor.saveDraft);
+
+      expect(screen.getByText(s.savedUnpublished)).toBeTruthy();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.draft);
+      expect(screen.getByRole('button', { name: s.actions.publish })).toBeTruthy();
+
+      unmount();
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.draft);
+    });
+
+    it('does not publish unsaved edits: Publish waits for the draft to be saved', async () => {
+      const backend = installSkillsBackend([sample()]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+      fireEvent.change(field('skill-name-input'), { target: { value: 'Pas encore enregistré' } });
+      const publish = screen.getByRole('button', { name: s.actions.publish }) as HTMLButtonElement;
+      expect(publish.disabled).toBe(true);
+      expect(screen.getByTestId('skill-save-before-publish').textContent).toBe(
+        s.editor.saveBeforePublish,
+      );
+      expect(backend.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+    });
+
+    it('shows a refusal as an error, never as a success, and keeps the stored status', async () => {
+      const backend = installSkillsBackend([sample()]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Draft');
+      backend.failNext(409, { success: false, code: 'skill_transition_invalid' });
+      await click(s.actions.publish);
+
+      expect(screen.getByRole('alert').textContent).toBe(s.errors.skill_transition_invalid);
+      expect(screen.queryByText(s.published)).toBeNull();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.draft);
+      expect(backend.skills[0].status).toBe('draft');
+    });
+
+    it('shows a server failure as an error, never as a success', async () => {
+      const backend = installSkillsBackend([sample({ status: 'published' })]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click('Ma procédure /ma-procedure Published');
+      backend.failNext(500, { success: false, message: 'Failed to process the skill request.' });
+      await click(s.actions.disable);
+
+      expect(screen.getByRole('alert').textContent).toBe(s.errors.disableFailed);
+      expect(screen.queryByText(s.disabled)).toBeNull();
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.published);
+    });
+
+    it('renders the actions, states and errors in French', async () => {
+      localStorage.setItem('calame-locale', 'fr');
+      const f = fr.mcpDetail.skills;
+      const backend = installSkillsBackend([sample()]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click(`Ma procédure /ma-procedure ${f.status.draft}`);
+      backend.failNext(409, { success: false, code: 'skill_publication_unavailable' });
+      await click(f.actions.publish);
+      expect(screen.getByRole('alert').textContent).toBe(f.errors.skill_publication_unavailable);
+
+      await click(f.actions.publish);
+      expect(screen.getByText(f.published)).toBeTruthy();
+      expect(screen.getByTestId('skill-status').textContent).toBe('Publié');
+      await click(f.actions.disable);
+      expect(screen.getByText(f.disabled)).toBeTruthy();
+      expect(screen.getByTestId('skill-status').textContent).toBe('Désactivé');
     });
   });
 });

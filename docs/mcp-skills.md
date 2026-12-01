@@ -1,10 +1,9 @@
 # MCP Skills V1 — per-profile skills (admin API and runtime contract)
 
-Status: **storage, admin API, admin UI and runtime (SEP-2640) delivered; publication
-NOT yet enabled in the admin API/UI.** The modern MCP transport serves the
-skills published in `profile_skills` for the authenticated tenant and profile
-(see « Runtime (SEP-2640) » below); the admin routes still answer
-`skill_publication_unavailable` until publication is switched on.
+Status: **storage, admin API, admin UI, runtime (SEP-2640) and publication
+delivered.** The modern MCP transport serves the skills published in
+`profile_skills` for the authenticated tenant and profile (see « Runtime
+(SEP-2640) » below); the admin API and UI publish and disable them.
 
 A skill is **text only**: a slug, a display name, a description and Markdown
 instructions. No script, archive, attachment, global catalog or client-side
@@ -60,12 +59,14 @@ answers 404 exactly like an unknown id.
 | | `{ mode: 'import', file: { filename: 'SKILL.md', content } }` | 201 |
 | | `{ mode: 'markdown', slug, name, description, instructions }` | 201 |
 | `PATCH /api/profiles/:name/skills/:id` | any of `slug`, `name`, `description`, `instructions` | `{ skill }` |
-| `POST /api/profiles/:name/skills/:id/publish` | — | 409 `skill_publication_unavailable` (see below) |
-| `POST /api/profiles/:name/skills/:id/disable` | — | 409 `skill_publication_unavailable` |
+| `POST /api/profiles/:name/skills/:id/publish` | — | `{ skill }` (`draft \| disabled → published`) |
+| `POST /api/profiles/:name/skills/:id/disable` | — | `{ skill }` (`published → disabled`) |
 
-`runtime` is `{ wired: false, publicationEnabled: false }` in production. The UI
-must use it: while `wired` is `false`, never show a skill as « Publié » and
-never offer an active publish button.
+`runtime` is `{ wired: true, publicationEnabled: true }` in production
+(`registerProfileSkillsRoute(app, state, { publicationEnabled: true })` in
+`app.ts`). Registered without the option, the transitions answer 409
+`skill_publication_unavailable`. The UI must use it: while `wired` is `false`,
+never show a skill as « Publié » and never offer a publish button.
 
 Errors: `{ success: false, code, field?, message }` — 400 for invalid fields or
 import (`skill_invalid`, `skill_slug_invalid`, `skill_name_invalid`,
@@ -128,9 +129,8 @@ isolation, freshness, `tools/list` equality, legacy path),
 ## Runtime wiring contract
 
 The transitions exist in the store (`ProfileSkillStore.transition`) and in the
-API, but the routes are registered with `publicationEnabled: false`
-(`registerProfileSkillsRoute` in `app.ts`). Turning publication on is part of
-the runtime wiring, not of this ticket.
+API; since CALAME-17 the routes are registered with `publicationEnabled: true`
+(`registerProfileSkillsRoute` in `app.ts`) and `runtime.wired` is `true`.
 
 1. **Selection.** The runtime serves, for an MCP session of tenant `T` and
    profile `P`, exactly `new ProfileSkillStore(db).listPublished({ tenantId: T,
@@ -160,16 +160,27 @@ the runtime wiring, not of this ticket.
   rendered as plain text), images never loaded (alt text shown);
 - missing required tools, computed live from the edited text against the
   server's `toolAccess.availableTools` — informative only, rights unchanged;
-- an example Claude Code command (`claude -p "Applique le skill <slug> du
-  serveur MCP Calame « <profil> »."`), labelled as usable only after
-  publication and wiring;
+- the exact Claude Code invocation, `/<server>:<slug>` typed in an interactive
+  session, where `<server>` is the name given to the profile's MCP server in
+  Claude Code (suggested: `calame-<profil>`, lowercased, other characters
+  replaced by `-`). Claude Code names a skill discovered through SEP-2640
+  `<server>:<frontmatter name>`, and the served `name` is the slug. A notice
+  says when the skill is not published (the command will not find it);
+- when `runtime.wired` and `publicationEnabled`: « Publier » on a draft or
+  disabled skill, « Désactiver » on a published one, the real « Brouillon » /
+  « Publié » / « Désactivé » labels and a status notice. « Publier » stays
+  disabled while the editor holds unsaved changes (the stored text is what is
+  published). Saving a real change to a published skill shows that it went
+  back to draft. A refusal (409 `skill_transition_invalid`,
+  `skill_publication_unavailable`) or a failure is shown as an FR/EN error,
+  never as a success, and the list is reloaded from the server;
 - while `runtime.wired` is `false`: every skill is labelled « Brouillon », a
   « brouillon, non publié » notice is shown, and there is **no** publish or
   disable button (not even a disabled one).
 
 ## Remaining after CALAME-15 (to integrate and verify)
 
-Items 1–3 are done (CALAME-17, see « Runtime (SEP-2640) »); 4–7 remain.
+Items 1–5 are done (CALAME-17); 6–7 remain.
 
 1. **Runtime selection** (done) — in the modern transport, for the session's resolved
    tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
@@ -183,10 +194,10 @@ Items 1–3 are done (CALAME-17, see « Runtime (SEP-2640) »); 4–7 remain.
 3. **Freshness** (done) — publish/disable/edit visible to new sessions without
    restart (no cached copy), and an edit of a published skill (back to draft)
    withdraws it.
-4. **Turn publication on** — register `registerProfileSkillsRoute(app, state,
+4. **Turn publication on** (done) — register `registerProfileSkillsRoute(app, state,
    { publicationEnabled: true })` in `app.ts` and return `runtime.wired: true`
    from the routes, only once 1–3 pass.
-5. **UI actions** — then add publish/disable buttons in `SkillsSection.tsx`
+5. **UI actions** (done) — then add publish/disable buttons in `SkillsSection.tsx`
    (calling `POST …/:id/publish|disable`), the real « Publié » / « Désactivé »
    labels (already gated on `runtime.wired`), and adjust the UI tests that
    currently assert their absence; reword `editor.draftNotice` /

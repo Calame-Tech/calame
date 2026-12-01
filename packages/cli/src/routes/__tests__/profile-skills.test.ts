@@ -100,7 +100,7 @@ describe('profile skills admin API', () => {
         profileName: 'docs',
         publishedAt: null,
       });
-      expect(res.body.runtime).toEqual({ wired: false, publicationEnabled: false });
+      expect(res.body.runtime).toEqual({ wired: true, publicationEnabled: true });
     });
 
     it('creates a draft from an imported SKILL.md', async () => {
@@ -258,7 +258,7 @@ describe('profile skills admin API', () => {
       expect(list.body.skills).toHaveLength(1);
       expect(list.body.skills[0]).toMatchObject(edits);
       expect(list.body.limits).toEqual(SKILL_LIMITS);
-      expect(list.body.runtime.wired).toBe(false);
+      expect(list.body.runtime.wired).toBe(true);
     });
 
     it('refuses an invalid edit without altering the skill', async () => {
@@ -440,54 +440,81 @@ describe('profile skills admin API', () => {
       expect(list.body.skills[0].publishedAt).toBeNull();
     });
 
-    it('refuses publish / disable while the runtime is not wired, without changing the skill', async () => {
+    it('refuses publish / disable when publication is not enabled, without changing the skill', async () => {
+      // Isolated app registered without the option — the production app enables it.
+      const off = express();
+      off.use(express.json());
+      off.use('/api', createAdminSessionMiddleware(state.userManager!));
+      registerProfileSkillsRoute(off, state);
+
       const { body } = await create(MARKDOWN).expect(201);
       const before = rowsSnapshot();
       for (const action of ['publish', 'disable']) {
-        const res = await request(app)
+        const res = await request(off)
           .post(`${base()}/${body.skill.id}/${action}`)
           .set('Cookie', cookie)
           .expect(409);
+        expect(res.body.success).toBe(false);
         expect(res.body.code).toBe('skill_publication_unavailable');
       }
       expect(rowsSnapshot()).toEqual(before);
     });
 
-    it('applies the prepared transitions when publication is enabled (contract)', async () => {
-      // Isolated app with the transitions enabled — never the production wiring.
-      const wired = express();
-      wired.use(express.json());
-      wired.use('/api', createAdminSessionMiddleware(state.userManager!));
-      registerProfileSkillsRoute(wired, state, { publicationEnabled: true });
-
+    it('publishes, disables and puts an edited published skill back to draft, persistently', async () => {
       const { body } = await create(MARKDOWN).expect(201);
       const id = body.skill.id as string;
       const url = (a: string, profile = 'docs') => `/api/profiles/${profile}/skills/${id}/${a}`;
+      const reload = async () =>
+        (await request(app).get(`${base()}/${id}`).set('Cookie', cookie).expect(200)).body
+          .skill as { status: string; publishedAt: string | null; disabledAt: string | null };
 
-      const bad = await request(wired).post(url('disable')).set('Cookie', cookie).expect(409);
-      expect(bad.body.code).toBe('skill_transition_invalid');
-      await request(wired).post(url('publish', 'other')).set('Cookie', cookie).expect(404);
-      await request(wired)
+      // Refusals answer an error and leave the skill untouched.
+      const bad = await request(app).post(url('disable')).set('Cookie', cookie).expect(409);
+      expect(bad.body).toMatchObject({ success: false, code: 'skill_transition_invalid' });
+      await request(app).post(url('publish', 'other')).set('Cookie', cookie).expect(404);
+      await request(app)
         .post(url('publish'))
         .set('Cookie', cookie)
         .set('X-Tenant-Id', 'acme')
         .expect(404);
+      expect((await reload()).status).toBe('draft');
 
-      const pub = await request(wired).post(url('publish')).set('Cookie', cookie).expect(200);
+      const pub = await request(app).post(url('publish')).set('Cookie', cookie).expect(200);
       expect(pub.body.skill.status).toBe('published');
       expect(pub.body.skill.publishedAt).toEqual(expect.any(String));
-      expect(pub.body.runtime).toEqual({ wired: false, publicationEnabled: true });
+      expect(pub.body.runtime).toEqual({ wired: true, publicationEnabled: true });
+      expect(await reload()).toMatchObject({ status: 'published' });
+      const again = await request(app).post(url('publish')).set('Cookie', cookie).expect(409);
+      expect(again.body.code).toBe('skill_transition_invalid');
 
-      const dis = await request(wired).post(url('disable')).set('Cookie', cookie).expect(200);
+      const dis = await request(app).post(url('disable')).set('Cookie', cookie).expect(200);
       expect(dis.body.skill.status).toBe('disabled');
+      expect(await reload()).toMatchObject({ status: 'disabled', disabledAt: expect.any(String) });
 
-      // Editing a disabled skill brings it back to draft.
-      const edit = await request(wired)
-        .patch(`/api/profiles/docs/skills/${id}`)
+      // Re-publish, then a real edit of the published skill brings it back to draft.
+      await request(app).post(url('publish')).set('Cookie', cookie).expect(200);
+      const edit = await request(app)
+        .patch(`${base()}/${id}`)
         .set('Cookie', cookie)
         .send({ name: 'Révisé' })
         .expect(200);
       expect(edit.body.skill.status).toBe('draft');
+      expect(await reload()).toMatchObject({ status: 'draft' });
+
+      const list = await request(app).get(base()).set('Cookie', cookie).expect(200);
+      expect(list.body.skills.map((s: { status: string }) => s.status)).toEqual(['draft']);
+    });
+
+    it('audits publication and deactivation without the skill text', async () => {
+      const { body } = await create(MARKDOWN).expect(201);
+      const id = body.skill.id as string;
+      await request(app).post(`${base()}/${id}/publish`).set('Cookie', cookie).expect(200);
+      await request(app).post(`${base()}/${id}/disable`).set('Cookie', cookie).expect(200);
+      const entries = state.auditLog!.getEntries().entries;
+      expect(entries.map((e) => e.toolName)).toEqual(
+        expect.arrayContaining(['profile.skill.published', 'profile.skill.disabled']),
+      );
+      expect(JSON.stringify(entries)).not.toContain(MARKDOWN.instructions);
     });
   });
 

@@ -20,7 +20,7 @@
  *   --fresh   force a `pnpm bundle` rebuild even if dist-bundle/server.mjs exists.
  */
 
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -246,20 +246,22 @@ async function downloadFile(url, destPath) {
 
 /**
  * Extract `archivePath` into `destDir` (wiped first). Only "zip" is
- * implemented, via PowerShell's Expand-Archive — acceptable on win32 per
- * this script's own platform gate, and avoids adding a zip-parsing
- * dependency for a build script that only runs on developer/CI machines.
+ * implemented, via the bsdtar shipped with Windows 10+ (`tar.exe` reads zip
+ * archives) — acceptable on win32 per this script's own platform gate, and
+ * avoids adding a zip-parsing dependency for a build script that only runs on
+ * developer/CI machines. PowerShell's Expand-Archive is not used: on the
+ * GitHub Windows runner it can load the PowerShell 7 Archive module and fail
+ * with "Cannot find an overload for ExtractToDirectory".
  */
 function extractArchive(archivePath, destDir, archiveType) {
   fs.rmSync(destDir, { recursive: true, force: true });
   fs.mkdirSync(destDir, { recursive: true });
 
   if (archiveType === 'zip') {
-    execSync(
-      `powershell -NoProfile -NonInteractive -Command ` +
-        `"Expand-Archive -LiteralPath '${archivePath}' -DestinationPath '${destDir}' -Force"`,
-      { stdio: 'inherit' },
-    );
+    // Absolute path: Git for Windows puts a GNU tar earlier on PATH, which
+    // cannot read zip and treats `D:\...` as a remote host.
+    const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    execFileSync(tar, ['-xf', archivePath, '-C', destDir], { stdio: 'inherit' });
     return;
   }
   throw new Error(

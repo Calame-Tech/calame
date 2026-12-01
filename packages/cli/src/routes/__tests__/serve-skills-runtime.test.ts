@@ -37,7 +37,7 @@ import {
   skillPublicationBlocker,
   toSkillMarkdown,
 } from '../serve/skills-runtime.js';
-import { RETROUVER_DECISION_SKILL_NAME } from '../serve/skills-retrouver-decision.js';
+import { RETROUVER_DECISION_SKILL_NAME } from './fixtures/retrouver-decision-skill.js';
 
 const MODERN = '2026-07-28';
 const EXT = 'io.modelcontextprotocol/skills';

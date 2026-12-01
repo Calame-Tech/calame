@@ -4,7 +4,6 @@
  *   GET    /api/profiles/:name/skills              list + limits + runtime status + tool access
  *   GET    /api/profiles/:name/skills/:id          one skill
  *   POST   /api/profiles/:name/skills              create a DRAFT
- *          { mode: 'template' }                              « Retrouver une décision »
  *          { mode: 'import', file: { filename: 'SKILL.md', content } }
  *          { mode: 'markdown', slug, name, description, instructions }
  *   PATCH  /api/profiles/:name/skills/:id          edit slug / name / description / instructions
@@ -37,7 +36,6 @@ import {
   ProfileSkillStore,
   SKILL_LIMITS,
   SKILL_TRANSITIONS,
-  getRetrouverDecisionTemplate,
   parseSkillImport,
   type ProfileSkill,
   type SkillAction,
@@ -310,10 +308,6 @@ export function registerProfileSkillsRoute(
       let content: SkillResult<SkillContent>;
       let origin: SkillOrigin;
       switch (body.mode) {
-        case 'template':
-          content = { ok: true, value: getRetrouverDecisionTemplate() };
-          origin = 'template';
-          break;
         case 'import':
           content = parseSkillImport(body.file);
           origin = 'import';
@@ -335,7 +329,7 @@ export function registerProfileSkillsRoute(
             success: false,
             code: 'skill_invalid',
             field: 'mode',
-            message: 'mode must be one of "template", "import" or "markdown".',
+            message: 'mode must be "import" or "markdown".',
           });
           return;
       }

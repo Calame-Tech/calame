@@ -277,7 +277,6 @@
         "notServed": "Not served"
       },
       "create": {
-        "template": "Add from the “Find a decision” template",
         "import": "Import a SKILL.md",
         "markdown": "Write in Markdown"
       },

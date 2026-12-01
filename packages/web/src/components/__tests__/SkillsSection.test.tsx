@@ -86,26 +86,19 @@ function installSkillsBackend(
     }
     if (method === 'POST' && !id) {
       const content =
-        body?.mode === 'template'
+        body?.mode === 'import'
           ? {
-              slug: 'retrouver-une-decision',
-              name: 'Retrouver une décision et la sourcer',
-              description: 'Retrouve une décision.',
-              instructions: '# Étapes\n1. Chercher.',
+              slug: 'importe',
+              name: 'Importé',
+              description: 'Depuis SKILL.md',
+              instructions: String((body.file as { content: string }).content),
             }
-          : body?.mode === 'import'
-            ? {
-                slug: 'importe',
-                name: 'Importé',
-                description: 'Depuis SKILL.md',
-                instructions: String((body.file as { content: string }).content),
-              }
-            : {
-                slug: String(body?.slug),
-                name: String(body?.name),
-                description: String(body?.description),
-                instructions: String(body?.instructions),
-              };
+          : {
+              slug: String(body?.slug),
+              name: String(body?.name),
+              description: String(body?.description),
+              instructions: String(body?.instructions),
+            };
       const skill: ProfileSkillView = {
         id: `sk-${++seq}`,
         ...content,
@@ -194,27 +187,15 @@ describe('SkillsSection', () => {
     expect(within(list).getByTestId('skill-status').textContent).toBe(s.status.draft);
   });
 
-  it('shows the empty state and the three creation modes', async () => {
+  it('shows the empty state and the two creation modes, without any built-in template', async () => {
     installSkillsBackend();
     render(<SkillsSection profileName="docs" />);
     await flushEffects();
     expect(screen.getByText(s.empty)).toBeTruthy();
-    expect(screen.getByRole('button', { name: s.create.template })).toBeTruthy();
     expect(screen.getByText(s.create.import)).toBeTruthy();
     expect(screen.getByRole('button', { name: s.create.markdown })).toBeTruthy();
-  });
-
-  it('creates a draft from the « Retrouver une décision » template and opens it', async () => {
-    const backend = installSkillsBackend();
-    render(<SkillsSection profileName="docs" />);
-    await flushEffects();
-    await click(s.create.template);
-
-    expect(backend.calls.find((c) => c.method === 'POST')?.body).toEqual({ mode: 'template' });
-    expect(field('skill-slug-input').value).toBe('retrouver-une-decision');
-    expect(field('skill-name-input').value).toBe('Retrouver une décision et la sourcer');
-    expect(screen.getByText(s.created)).toBeTruthy();
-    expect(screen.getByTestId('skill-status').textContent).toBe(s.status.draft);
+    expect(screen.queryByRole('button', { name: /template|find a decision/i })).toBeNull();
+    expect('template' in s.create).toBe(false);
   });
 
   it('imports a single SKILL.md as text', async () => {
@@ -232,6 +213,8 @@ describe('SkillsSection', () => {
     const post = backend.calls.find((c) => c.method === 'POST');
     expect(post?.body).toEqual({ mode: 'import', file: { filename: 'SKILL.md', content: text } });
     expect(field('skill-slug-input').value).toBe('importe');
+    expect(screen.getByText(s.created)).toBeTruthy();
+    expect(screen.getByTestId('skill-status').textContent).toBe(s.status.draft);
   });
 
   it('refuses an oversized import without calling the API', async () => {
@@ -330,10 +313,44 @@ describe('SkillsSection', () => {
     render(<SkillsSection profileName="docs" />);
     await flushEffects();
     expect(screen.getByText(fr.mcpDetail.skills.heading)).toBeTruthy();
-    expect(
-      screen.getByRole('button', { name: 'Ajouter depuis le modèle « Retrouver une décision »' }),
-    ).toBeTruthy();
+    expect(screen.getByText('Importer un SKILL.md')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Saisir en Markdown' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /modèle|retrouver une décision/i })).toBeNull();
+    expect('template' in fr.mcpDetail.skills.create).toBe(false);
     expect(screen.getByText(fr.mcpDetail.skills.empty)).toBeTruthy();
+  });
+
+  it('imports a SKILL.md and writes a Markdown skill in French', async () => {
+    localStorage.setItem('calame-locale', 'fr');
+    const backend = installSkillsBackend();
+    render(<SkillsSection profileName="docs" />);
+    await flushEffects();
+    const text = '---\nname: importe\ndescription: Depuis SKILL.md\n---\n# Importé\nCorps.';
+    const file = new File([text], 'SKILL.md', { type: 'text/markdown' });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId('skill-import-input'), { target: { files: [file] } });
+    });
+    await flushEffects();
+    await flushEffects();
+    expect(backend.calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([
+      { mode: 'import', file: { filename: 'SKILL.md', content: text } },
+    ]);
+    expect(screen.getByText(fr.mcpDetail.skills.created)).toBeTruthy();
+
+    await click('Saisir en Markdown');
+    fireEvent.change(field('skill-name-input'), { target: { value: 'Note libre' } });
+    fireEvent.change(field('skill-slug-input'), { target: { value: 'note-libre' } });
+    fireEvent.change(field('skill-description-input'), { target: { value: 'Desc' } });
+    fireEvent.change(field('skill-instructions-input'), { target: { value: '# Faire' } });
+    await click(fr.mcpDetail.skills.editor.saveDraft);
+    expect(backend.calls.filter((c) => c.method === 'POST')[1]?.body).toEqual({
+      mode: 'markdown',
+      slug: 'note-libre',
+      name: 'Note libre',
+      description: 'Desc',
+      instructions: '# Faire',
+    });
+    expect(backend.skills.map((sk) => sk.origin)).toEqual(['import', 'markdown']);
   });
 
   describe('preview, missing tools and example command', () => {

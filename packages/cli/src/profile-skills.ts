@@ -24,11 +24,14 @@
 import { randomUUID } from 'crypto';
 import yaml from 'js-yaml';
 import type { CalameDatabase } from './database.js';
-import { RETROUVER_DECISION_SKILL_MD } from './routes/serve/skills-retrouver-decision.js';
 
 export const SKILL_STATUSES = ['draft', 'published', 'disabled'] as const;
 export type SkillStatus = (typeof SKILL_STATUSES)[number];
 
+/**
+ * `template` is no longer offered at creation (the built-in model was removed)
+ * but stays a valid origin so that skills already stored with it keep working.
+ */
 export const SKILL_ORIGINS = ['template', 'import', 'markdown'] as const;
 export type SkillOrigin = (typeof SKILL_ORIGINS)[number];
 
@@ -327,14 +330,6 @@ export function parseSkillImport(raw: unknown): SkillResult<SkillContent> {
     return fail('skill_import_invalid', 'SKILL.md must be a UTF-8 text file.', 'file');
   }
   return parseSkillMarkdown(content);
-}
-
-/** Content of the « Retrouver une décision » model, ready to be saved as a draft. */
-export function getRetrouverDecisionTemplate(): SkillContent {
-  const res = parseSkillMarkdown(RETROUVER_DECISION_SKILL_MD);
-  /* c8 ignore next */
-  if (!res.ok) throw new Error('The built-in skill template is invalid');
-  return res.value;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,12 +1,12 @@
 /**
- * Static skill served by the SEP-2640 skills prototype as
- * `skill://retrouver-decision/SKILL.md`.
- *
- * Embedded as a constant (not a `.md` file next to the code) so that `tsc` and
- * the server bundle ship it: nothing is read from the filesystem at runtime.
+ * Test fixture: the former built-in « Retrouver une décision » skill model.
+ * Calame no longer ships it, but databases may still hold skills created from
+ * it (origin `template`); tests use it to keep those skills covered.
  * The skill is a method only: it grants no right, and every document it leads
  * to is reached through the profile's own `rag_search` / `rag_get_document`.
  */
+import { parseSkillMarkdown, type SkillContent } from '../../../profile-skills.js';
+
 export const RETROUVER_DECISION_SKILL_NAME = 'retrouver-decision';
 
 export const RETROUVER_DECISION_SKILL_DESCRIPTION =
@@ -64,3 +64,10 @@ export const RETROUVER_DECISION_SKILL_MD = [
   '- **Réserves** : contradictions, preuves manquantes ou périmètre limité.',
   '',
 ].join('\n');
+
+/** Content of the former model, as it was saved as a draft (origin `template`). */
+export function getRetrouverDecisionTemplate(): SkillContent {
+  const res = parseSkillMarkdown(RETROUVER_DECISION_SKILL_MD);
+  if (!res.ok) throw new Error('The skill fixture is invalid');
+  return res.value;
+}

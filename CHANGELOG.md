@@ -7,6 +7,53 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-01
+
+### Added
+
+- **Skills per MCP profile** (« Skills » section of the MCP profile page,
+  FR/EN, next to « Consignes pour l'IA »). A skill is text only: a slug, a
+  name, a description and Markdown instructions (no script, attachment or
+  global catalog). It is created by importing a single `SKILL.md` or written
+  in Markdown; slug format and uniqueness, sizes (instructions at most 20,000
+  characters, import at most 64 KiB, 50 skills per profile) are validated with an explicit error, never
+  truncated. The preview renders Markdown without active HTML or dangerous
+  links and flags the tools a skill needs that the profile does not allow,
+  without widening its rights. Every admin read or write checks the session,
+  the tenant and the profile (migration v20, table `profile_skills`).
+- Skills are **published and disabled** per profile (draft → published →
+  disabled; editing a published skill puts it back to draft). Published skills
+  are served on the same endpoint (`/mcp/<profile>`, `/mcp/<tenant>/<profile>`)
+  through the standard `io.modelcontextprotocol/skills` extension (SEP-2640)
+  for clients on MCP protocol 2026-07-28, under Node 20 or later and never on
+  an `open` profile. The store is read on every request: a publication is seen
+  by new connections without restart, a disable or a return to draft withdraws
+  the skill from later lists and reads. Publishing changes neither
+  `tools/list` nor the profile's rights; 2025-era clients keep the previous
+  path without the extension. Checked in a real Claude Code 2.1.333 session
+  (`/<server>:<slug>`); other clients are not verified yet. See
+  `docs/mcp-skills.md`.
+
+### Removed
+
+- The built-in « Retrouver une décision » skill model: skills are created by
+  importing a `SKILL.md` or written in Markdown. Skills already created from
+  it keep working (read, edit, publish, served).
+
+### Fixed
+
+- The modern MCP path (protocol 2026-07-28) now exposes every tool the profile
+  allows, exactly like the legacy path, instead of only `rag_search` and
+  `rag_get_document`; unauthorized tools stay hidden and refused, masking still
+  applies.
+
+### Security
+
+- `cross-spawn` raised from 7.0.6 to 7.1.2 via a `cross-spawn@7.x` override.
+- `ws` raised from 8.21.0 to 8.23.1 (via `openai`) by tightening the existing
+  override to `>=8.23.0`: memory exhaustion via unbounded automatic pong
+  responses (GHSA-37g9-w4hg-h9qr).
+
 ## [0.8.7] - 2026-10-27
 
 ### Added

@@ -260,6 +260,68 @@
         "tooLong": "AI instructions are limited to {max} characters ({count} entered). Shorten them: nothing was saved.",
         "saveFailed": "Failed to save the AI instructions. Nothing was changed."
       }
+    },
+    "skills": {
+      "heading": "Skills",
+      "hint": "Optional. Text procedures (Markdown) specific to this MCP profile: a slug, a name, a description and instructions. No scripts or attachments.",
+      "notWired": "Drafts only: publishing skills to MCP clients is not available yet. No skill is served to clients for now.",
+      "loading": "Loading skills...",
+      "empty": "No skills for this profile.",
+      "importHint": "Import: a single SKILL.md text file (≤ {max} KiB). No zip, script or attachment.",
+      "created": "Draft created.",
+      "saved": "Draft saved (not published).",
+      "status": {
+        "draft": "Draft",
+        "published": "Published",
+        "disabled": "Disabled"
+      },
+      "create": {
+        "template": "Add from the “Find a decision” template",
+        "import": "Import a SKILL.md",
+        "markdown": "Write in Markdown"
+      },
+      "editor": {
+        "newTitle": "New skill (free Markdown)",
+        "editTitle": "Edit draft",
+        "name": "Name (≤ {max} characters)",
+        "slug": "Slug (lowercase letters, digits and hyphens, ≤ {max} characters)",
+        "description": "Description (≤ {max} characters)",
+        "instructions": "Markdown instructions (≤ {max} characters)",
+        "saveDraft": "Save draft",
+        "saving": "Saving...",
+        "close": "Close",
+        "draftNotice": "Status: draft, not published. Saving does not publish; publication will be offered once MCP clients are wired to skills."
+      },
+      "errors": {
+        "loadFailed": "Couldn't load this profile's skills.",
+        "createFailed": "Failed to create the skill. Nothing was created.",
+        "saveFailed": "Failed to save the skill. Nothing was changed.",
+        "skill_slug_invalid": "Invalid slug: lowercase letters (a-z), digits and single hyphens only, no leading or trailing hyphen.",
+        "skill_slug_taken": "This slug is already used by another skill of this profile.",
+        "skill_name_invalid": "Invalid name: it is required and must fit on one line.",
+        "skill_description_invalid": "Invalid description: it is required.",
+        "skill_instructions_invalid": "Invalid instructions: they are required.",
+        "skill_too_long": "The “{field}” field exceeds the allowed limit. Nothing was saved.",
+        "skill_import_invalid": "Import refused: a single text file named SKILL.md is expected, with a valid name/description header.",
+        "skill_import_too_large": "Import refused: the SKILL.md file exceeds the allowed size.",
+        "skill_limit_reached": "Maximum number of skills reached for this profile.",
+        "skill_not_found": "This skill no longer exists for this profile."
+      },
+      "preview": {
+        "show": "Preview instructions",
+        "hide": "Hide preview",
+        "hint": "Markdown preview: HTML is not interpreted and links with dangerous schemes are neutralised.",
+        "empty": "No instructions to preview."
+      },
+      "missingTools": {
+        "title": "Tools mentioned by this skill but not authorized on this profile:",
+        "hint": "A skill grants no right: these tools stay unavailable until the profile authorizes them. The profile's rights are not changed here."
+      },
+      "example": {
+        "title": "Example Claude Code command (usable only after publication and wiring):",
+        "prompt": "Apply the {slug} skill from the Calame MCP server “{profile}”.",
+        "notice": "Illustrative example: this draft is not served to MCP clients, so the command will not work until it is published and wired."
+      }
     }
   },
   "configurationDetail": {

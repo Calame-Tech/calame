@@ -248,7 +248,7 @@ describe('host migration v19 — oauth_clients', () => {
 
       const db = new CalameDatabase(dataDir);
       try {
-        expect(db.getSchemaVersion()).toBe(19);
+        expect(db.getSchemaVersion()).toBeGreaterThanOrEqual(19);
         const cols = (db.raw.pragma('table_info(oauth_clients)') as Array<{ name: string }>).map(
           (c) => c.name,
         );

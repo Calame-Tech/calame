@@ -301,8 +301,9 @@ describe('host migration v16 — write_queue action_json (MCP write-approval, Sl
       };
       // v17 also has a hasTable guard (ai_settings, absent here too) and
       // must skip gracefully the same way v16 does for write_queue; v18
-      // creates its own auth_sessions table, v19 its own oauth_clients table.
-      expect(row.v).toBe(19);
+      // creates its own auth_sessions table, v19 its own oauth_clients table,
+      // v20 its own profile_skills table.
+      expect(row.v).toBe(20);
     } finally {
       raw.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

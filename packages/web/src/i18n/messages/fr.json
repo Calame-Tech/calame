@@ -260,6 +260,68 @@
         "tooLong": "Les consignes sont limitées à {max} caractères ({count} saisis). Raccourcissez-les : rien n'a été enregistré.",
         "saveFailed": "Échec de l'enregistrement des consignes. Rien n'a été modifié."
       }
+    },
+    "skills": {
+      "heading": "Skills",
+      "hint": "Facultatif. Procédures en texte (Markdown) propres à ce profil MCP : un slug, un nom, une description et des instructions. Aucun script ni pièce jointe.",
+      "notWired": "Brouillons uniquement : la publication des skills vers les clients MCP n'est pas encore disponible. Aucun skill n'est servi aux clients pour l'instant.",
+      "loading": "Chargement des skills...",
+      "empty": "Aucun skill pour ce profil.",
+      "importHint": "Import : un unique fichier SKILL.md en texte (≤ {max} Kio). Pas de zip, de script ni de pièce jointe.",
+      "created": "Brouillon créé.",
+      "saved": "Brouillon enregistré (non publié).",
+      "status": {
+        "draft": "Brouillon",
+        "published": "Publié",
+        "disabled": "Désactivé"
+      },
+      "create": {
+        "template": "Ajouter depuis le modèle « Retrouver une décision »",
+        "import": "Importer un SKILL.md",
+        "markdown": "Saisir en Markdown"
+      },
+      "editor": {
+        "newTitle": "Nouveau skill (Markdown libre)",
+        "editTitle": "Modifier le brouillon",
+        "name": "Nom (≤ {max} caractères)",
+        "slug": "Slug (minuscules, chiffres et tirets, ≤ {max} caractères)",
+        "description": "Description (≤ {max} caractères)",
+        "instructions": "Instructions en Markdown (≤ {max} caractères)",
+        "saveDraft": "Enregistrer le brouillon",
+        "saving": "Enregistrement...",
+        "close": "Fermer",
+        "draftNotice": "État : brouillon, non publié. Enregistrer ne publie pas ; la publication sera proposée une fois le raccordement aux clients MCP livré."
+      },
+      "errors": {
+        "loadFailed": "Impossible de charger les skills de ce profil.",
+        "createFailed": "Échec de la création du skill. Rien n'a été créé.",
+        "saveFailed": "Échec de l'enregistrement du skill. Rien n'a été modifié.",
+        "skill_slug_invalid": "Slug invalide : lettres minuscules (a-z), chiffres et tirets simples uniquement, sans tiret au début ni à la fin.",
+        "skill_slug_taken": "Ce slug est déjà utilisé par un autre skill de ce profil.",
+        "skill_name_invalid": "Nom invalide : il est obligatoire et tient sur une seule ligne.",
+        "skill_description_invalid": "Description invalide : elle est obligatoire.",
+        "skill_instructions_invalid": "Instructions invalides : elles sont obligatoires.",
+        "skill_too_long": "Le champ « {field} » dépasse la limite autorisée. Rien n'a été enregistré.",
+        "skill_import_invalid": "Import refusé : un unique fichier texte nommé SKILL.md est attendu, avec un en-tête name/description valide.",
+        "skill_import_too_large": "Import refusé : le fichier SKILL.md dépasse la taille autorisée.",
+        "skill_limit_reached": "Nombre maximal de skills atteint pour ce profil.",
+        "skill_not_found": "Ce skill n'existe plus pour ce profil."
+      },
+      "preview": {
+        "show": "Prévisualiser les instructions",
+        "hide": "Masquer la prévisualisation",
+        "hint": "Aperçu du Markdown : le HTML n'est pas interprété et les liens à schéma dangereux sont neutralisés.",
+        "empty": "Aucune instruction à prévisualiser."
+      },
+      "missingTools": {
+        "title": "Outils mentionnés par ce skill mais non autorisés sur ce profil :",
+        "hint": "Ce skill ne donne aucun droit : ces outils resteront indisponibles tant que le profil ne les autorise pas. Les droits du profil ne sont pas modifiés ici."
+      },
+      "example": {
+        "title": "Exemple de commande Claude Code (utilisable seulement après publication et raccordement) :",
+        "prompt": "Applique le skill {slug} du serveur MCP Calame « {profile} ».",
+        "notice": "Exemple indicatif : ce brouillon n'est pas servi aux clients MCP, la commande ne fonctionnera pas tant qu'il n'est pas publié et raccordé."
+      }
     }
   },
   "configurationDetail": {

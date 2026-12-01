@@ -327,4 +327,36 @@ export function runMigrations(db: CalameDatabase): void {
     `);
     db.setSchemaVersion(19);
   }
+
+  if (currentVersion < 20) {
+    // Version 20: MCP Skills V1 (text only), one row per skill of a profile,
+    // scoped by (tenant_id, profile_name) — see profile-skills.ts. `status`
+    // distinguishes draft / published / disabled; saving a draft never
+    // publishes it. The slug is unique within a profile only (two profiles,
+    // or two tenants, may each own a skill with the same slug). Nothing at
+    // runtime reads this table yet: the MCP transport is untouched.
+    db.raw.exec(`
+      CREATE TABLE IF NOT EXISTS profile_skills (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL DEFAULT '${DEFAULT_TENANT_ID}',
+        profile_name TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        instructions TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft'
+          CHECK (status IN ('draft', 'published', 'disabled')),
+        origin TEXT NOT NULL CHECK (origin IN ('template', 'import', 'markdown')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        published_at TEXT,
+        disabled_at TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_profile_skills_slug
+        ON profile_skills(tenant_id, profile_name, slug);
+      CREATE INDEX IF NOT EXISTS idx_profile_skills_status
+        ON profile_skills(tenant_id, profile_name, status);
+    `);
+    db.setSchemaVersion(20);
+  }
 }

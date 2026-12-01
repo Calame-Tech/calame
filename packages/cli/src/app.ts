@@ -57,6 +57,11 @@ import { registerHealthRoute } from './routes/health.js';
 import { registerBrandingRoutes } from './routes/branding.js';
 import { registerMetricsRoute } from './routes/metrics.js';
 import { registerProfileScopesRoute } from './routes/profile-scopes.js';
+import {
+  registerProfileSkillsRoute,
+  SKILL_ROUTE_PATTERN,
+  skillRoutesBodyParser,
+} from './routes/profile-skills.js';
 import { registerTenantsRoutes } from './routes/tenants.js';
 import { registerClaudeDesktopRoute } from './routes/claude-desktop.js';
 import { registerTunnelRoute } from './routes/tunnel.js';
@@ -214,6 +219,8 @@ export function createApp(
   // below skips already-parsed branding requests while keeping the tight default
   // for every other route.
   app.use('/api/branding', express.json({ limit: '2mb' }));
+  // Skill import accepts a 64 KiB SKILL.md, larger than the default once JSON-escaped.
+  app.use(SKILL_ROUTE_PATTERN, skillRoutesBodyParser());
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
 
@@ -284,6 +291,7 @@ export function createApp(
   registerChatRoute(app, appState);
   registerProfilesRoute(app, appState);
   registerProfileScopesRoute(app, appState);
+  registerProfileSkillsRoute(app, appState);
   registerPiiRoute(app, appState);
   registerTokensRoute(app, appState);
   registerAuditRoute(app, appState);

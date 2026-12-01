@@ -114,6 +114,13 @@ export function installFetchMock() {
     }
     if (url.includes('/api/tokens')) return jsonResponse({ success: true, tokens: [] });
     if (url.includes('/api/audit')) return jsonResponse({ success: true, entries: [] });
+    if (/\/api\/profiles\/[^/]+\/skills$/.test(url)) {
+      return jsonResponse({
+        success: true,
+        skills: [],
+        runtime: { wired: false, publicationEnabled: false },
+      });
+    }
     return jsonResponse({ success: true });
   });
   vi.stubGlobal('fetch', mock);

@@ -206,8 +206,8 @@ API; since CALAME-17 the routes are registered with `publicationEnabled: true`
 
 ## Remaining after CALAME-15 (to integrate and verify)
 
-Items 1–5 and the SDK part of 7 are done (CALAME-17); 6 and the real-client
-run of 7 remain.
+Items 1–5 and 7 are done (CALAME-17; real-client run of 7 on 2026-12-01);
+6 remains.
 
 1. **Runtime selection** (done) — in the modern transport, for the session's resolved
    tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
@@ -232,8 +232,8 @@ run of 7 remain.
 6. **Required tools** — optionally refuse or warn at publication when
    `missingTools` is not empty; extend the check to relational tools if needed
    (namespaced names must come from the same registration logic).
-7. **End-to-end check** — SDK part done (`serve-skills-e2e.test.ts`); the
-   Claude Code run follows the recipe below (not yet run in a real client).
+7. **End-to-end check** (done) — SDK part (`serve-skills-e2e.test.ts`) and the
+   Claude Code recipe below, run on 2026-12-01 (see « Validation status »).
 
 ## Validation status (CALAME-17)
 
@@ -241,9 +241,9 @@ run of 7 remain.
 | --- | --- | --- |
 | SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20; the runtime suites are skipped on Node 18) |
 | Eligibility (fixtures) | API: open profile and `runtimeSupported: false` → 409 `skill_publication_unavailable` + `reason`, status unchanged, drafts editable; MCP: open profile never serves a stored published skill; shared-rule unit test (all Node versions); UI: reason shown, no « Publier », « Non servi » | pass |
-| Real client — Claude Code | recipe below | **not run**: the work was done without an interactive operator; the recipe needs normal confirmations in a live session |
-| Real client — VS Code Copilot / OpenCode | — | **not tried**: VS Code 1.147.0 (with built-in Copilot Chat) is installed, but the trial needs an interactive operator and a signed-in Copilot account, i.e. credentials, which are out of scope; OpenCode is not installed |
-| Documented compatibility only | Claude Code names a SEP-2640 skill `<server>:<frontmatter name>`; the invocation depends on the client supporting protocol 2026-07-28 and the skills extension | to be confirmed by the recipe |
+| Real client — Claude Code | recipe below, 2026-12-01, Claude Code 2.1.333 (interactive session, VS Code terminal), throwaway local instance of this branch on Node 22, token profile `test`, fictitious notes | **pass**: draft not served; after « Publier » the skill is listed and read with no restart; `/calame-test:retrouver-decision` is proposed under that exact name and runs, the answer follows the skill (profile's tools only, exact quotes, status, caveats); after « Désactiver » it is no longer served. A 2025-11-25 client gets no skills extension and keeps its tools. Limit: in non-interactive `claude -p`, the command is not found because the HTTP MCP server is still connecting when the prompt is parsed (Claude Code behaviour, not Calame) |
+| Real client — VS Code Copilot / OpenCode | — | **not tried**: no signed-in Copilot account on the test machine; OpenCode is not installed |
+| Documented compatibility only | Claude Code names a SEP-2640 skill `<server>:<frontmatter name>`; the invocation depends on the client supporting protocol 2026-07-28 and the skills extension | confirmed for Claude Code 2.1.333 (`<server>:<slug>`); other clients unverified |
 
 ## Interactive recipe — Claude Code (skills only)
 

@@ -1,13 +1,14 @@
 /**
- * SEP-2640 skills prototype: `rag_search` and `rag_get_document` (among every
- * other tool of the profile) on the opt-in 2026-07-28 connection, bridged from
+ * SEP-2640 skills runtime: `rag_search` and `rag_get_document` (among every
+ * other tool of the profile) on the 2026-07-28 connection, bridged from
  * the tools `registerToolsViaAdapters` registers through the real
  * `registerMergedDocumentRagTools` handlers.
  *
  * Fixtures only: a throwaway SQLite file, throwaway tokens, in-memory profiles
  * and an in-memory document index holding strictly fictitious notes. The
- * opt-in is set per test through `vi.stubEnv` — no active configuration, vault
- * or secret is read or written.
+ * skill is the « Retrouver une décision » template, published per test in the
+ * throwaway `profile_skills` table — no active configuration, vault or secret
+ * is read or written.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -31,11 +32,12 @@ import { CalameDatabase } from '../../database.js';
 import { TokenManager } from '../../token.js';
 import { registerServeRoute } from '../serve.js';
 import { buildMcpServerInstructions } from '../../profile-ai-instructions.js';
+import { SKILLS_RUNTIME_SUPPORTED, toSkillMarkdown } from '../serve/skills-runtime.js';
 import {
-  SKILLS_PROTOTYPE_DOCUMENT_TOOLS,
-  SKILLS_PROTOTYPE_ENV,
-  SKILLS_PROTOTYPE_SUPPORTED,
-} from '../serve/skills-prototype.js';
+  getRetrouverDecisionTemplate,
+  ProfileSkillStore,
+  type ProfileSkill,
+} from '../../profile-skills.js';
 import {
   RETROUVER_DECISION_SKILL_MD,
   RETROUVER_DECISION_SKILL_NAME,
@@ -123,7 +125,10 @@ function ragDocument(note: (typeof NOTES)[number]): RagDocument {
   };
 }
 
-describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — document tools', () => {
+/** Document tools the skill relies on (all v1 tools are bridged, these included). */
+const DOCUMENT_TOOLS = ['rag_search', 'rag_get_document'] as const;
+
+describe.skipIf(!SKILLS_RUNTIME_SUPPORTED)('SEP-2640 skills runtime — document tools', () => {
   let dir: string;
   let db: CalameDatabase;
   let state: AppState;
@@ -133,7 +138,6 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
   let registerSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(async () => {
-    vi.stubEnv(SKILLS_PROTOTYPE_ENV, '');
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'calame-skills-documents-'));
     db = new CalameDatabase(dir);
     db.raw.exec(`CREATE TABLE IF NOT EXISTS rag_sources (
@@ -251,8 +255,15 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
     return state.tokenManager!.generateToken(profileName, 'fixture', tenantId)._plaintextToken;
   }
 
-  function enable(): void {
-    vi.stubEnv(SKILLS_PROTOTYPE_ENV, ENABLED);
+  /** Publishes the « Retrouver une décision » template on the default-tenant profile. */
+  function enable(): ProfileSkill {
+    const store = new ProfileSkillStore(db);
+    const scope = { tenantId: 'default', profileName: ENABLED };
+    const draft = store.create(scope, getRetrouverDecisionTemplate(), 'template');
+    if (!draft.ok) throw new Error(draft.message);
+    const published = store.transition(scope, draft.value.id, 'publish');
+    if (!published.ok) throw new Error(published.message);
+    return published.value;
   }
 
   async function modernClient(mcpPath: string, bearer: string) {
@@ -298,9 +309,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
       const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
       const { tools } = await client.listTools();
       expect(tools.map((t) => t.name).sort()).toEqual([...legacyTools.keys()].sort());
-      expect(tools.map((t) => t.name)).toEqual(
-        expect.arrayContaining([...SKILLS_PROTOTYPE_DOCUMENT_TOOLS]),
-      );
+      expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining([...DOCUMENT_TOOLS]));
       for (const tool of tools) {
         const before = legacyTools.get(tool.name)!;
         expect(tool.description).toBe(before.description);
@@ -403,7 +412,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
 
   describe('skill « Retrouver une décision et la sourcer », end to end', () => {
     it('one v2 connection discovers and reads the skill, then rag_search and rag_get_document', async () => {
-      enable();
+      const stored = enable();
       const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
       const { SkillsClient } = await import('@modelcontextprotocol/client/ext/skills');
 
@@ -416,7 +425,8 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
       ]);
       const skill = await skills.read(listing.skills[0]);
       expect(skill.verified).toBe(true);
-      expect(skill.text).toBe(RETROUVER_DECISION_SKILL_MD);
+      expect(skill.text).toBe(toSkillMarkdown(stored));
+      expect(skill.text).toContain(stored.instructions);
 
       // 2. Search through the real Calame handler: the whole decision set, nothing else.
       const search = payload(
@@ -479,14 +489,22 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
   });
 
   describe('isolation', () => {
-    it('a non-enabled profile never reaches the v2 server', async () => {
+    async function skillNames(mcpPath: string, bearer: string) {
+      const client = await modernClient(mcpPath, bearer);
+      const { SkillsClient } = await import('@modelcontextprotocol/client/ext/skills');
+      const names = (await new SkillsClient(client).list()).skills.map((s) => s.frontmatter.name);
+      await client.close();
+      return names;
+    }
+
+    it('another profile does not see the published skill', async () => {
       enable();
-      await expect(modernClient(`/mcp/${OTHER}`, token(OTHER))).rejects.toThrow();
+      expect(await skillNames(`/mcp/${OTHER}`, token(OTHER))).toEqual([]);
     });
 
-    it('the same profile name under another tenant never reaches the v2 server', async () => {
+    it('the same profile name under another tenant does not see the published skill', async () => {
       enable();
-      await expect(modernClient(`/mcp/acme/${ENABLED}`, token(ENABLED, 'acme'))).rejects.toThrow();
+      expect(await skillNames(`/mcp/acme/${ENABLED}`, token(ENABLED, 'acme'))).toEqual([]);
     });
 
     it('a credential for another profile is refused before any tool runs', async () => {

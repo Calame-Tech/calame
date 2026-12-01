@@ -136,6 +136,8 @@ export function trackRegisteredTools(server: ToolRegistrar): Map<string, Describ
   const tools = new Map<string, DescribableTool>();
   const target = server as unknown as Record<string, (...args: unknown[]) => unknown>;
   for (const method of ['tool', 'registerTool'] as const) {
+    // Partial servers (test doubles) may lack one of the two methods.
+    if (typeof target[method] !== 'function') continue;
     const original = target[method].bind(server);
     target[method] = (...args: unknown[]) => {
       const registered = original(...args) as DescribableTool;

@@ -1,8 +1,10 @@
 # MCP Skills V1 — per-profile skills (admin API and runtime contract)
 
-Status: **storage, admin API and admin UI delivered; runtime NOT wired.** No skill is
-served to MCP clients yet. Publication waits for CALAME-15 (tool parity of the
-modern MCP transport) and for the runtime wiring described below.
+Status: **storage, admin API, admin UI and runtime (SEP-2640) delivered; publication
+NOT yet enabled in the admin API/UI.** The modern MCP transport serves the
+skills published in `profile_skills` for the authenticated tenant and profile
+(see « Runtime (SEP-2640) » below); the admin routes still answer
+`skill_publication_unavailable` until publication is switched on.
 
 A skill is **text only**: a slug, a display name, a description and Markdown
 instructions. No script, archive, attachment, global catalog or client-side
@@ -94,7 +96,36 @@ writes the profile; a skill grants no right.
 Audit: `profile.skill.created|updated|published|disabled` with the skill id,
 slug and status — never the skill text.
 
-## Runtime wiring contract (to do after CALAME-15)
+## Runtime (SEP-2640)
+
+`packages/cli/src/routes/serve/skills-runtime.ts`, called by `serve.ts` on the
+same endpoint (`/mcp/<profile>` or `/mcp/<tenant>/<profile>`):
+
+- every 2026-07-28 (modern) request of a non-`open` profile is served by the
+  v2 SDK handler (Node ≥ 20), after authentication, rate limiting, the
+  active-profile check and tool registration. 2025-era requests keep the
+  legacy v1 path, where the extension is never announced;
+- the `io.modelcontextprotocol/skills` extension (no `directoryRead`) lists
+  and reads exactly `ProfileSkillStore.listPublished({ tenantId, profileName })`
+  for the tenant/profile resolved from the route and the credential. Each skill
+  is one file, `skill://<slug>/SKILL.md`: frontmatter `name` (slug) and
+  `description`, then the stored instructions verbatim;
+- the store is read on every request (discovery and each read): no cache, no
+  restart, no per-profile server setting. A disable or an edit (back to draft)
+  withdraws the skill from later lists and reads, even on a connection already
+  open — what a client has already cached is not purged;
+- the tools are the ones registered on the v1 server for the request
+  (CALAME-15 parity) and `initialize.instructions` is the same text: a
+  published skill changes neither `tools/list` nor the rights;
+- the former static fixture (`CALAME_EXPERIMENTAL_SKILLS_PROFILE`, constant
+  `retrouver-decision`) is gone: « Retrouver une décision » is only served once
+  created from the template and published on a profile.
+
+Tests: `routes/__tests__/serve-skills-runtime.test.ts` (discovery, direct read,
+isolation, freshness, `tools/list` equality, legacy path),
+`serve-skills-tool-parity.test.ts`, `serve-skills-document-tools.test.ts`.
+
+## Runtime wiring contract
 
 The transitions exist in the store (`ProfileSkillStore.transition`) and in the
 API, but the routes are registered with `publicationEnabled: false`
@@ -138,19 +169,18 @@ the runtime wiring, not of this ticket.
 
 ## Remaining after CALAME-15 (to integrate and verify)
 
-Not done in CALAME-16 on purpose (transport scope: `serve.ts`, `routes/serve`
-and their tests are untouched):
+Items 1–3 are done (CALAME-17, see « Runtime (SEP-2640) »); 4–7 remain.
 
-1. **Runtime selection** — in the modern transport, for the session's resolved
+1. **Runtime selection** (done) — in the modern transport, for the session's resolved
    tenant/profile, serve `ProfileSkillStore.listPublished({ tenantId,
    profileName })` (SEP-2640 resources or the chosen mechanism), replacing the
    static `skills-prototype.ts` fixture. Verify: drafts/disabled never served;
    another profile's or tenant's skills never served; tenant/profile never
    taken from client input.
-2. **Tool preservation** — skills are added next to the profile's tools: the
+2. **Tool preservation** (done) — skills are added next to the profile's tools: the
    `tools/list` of the profile must be identical with and without published
    skills (test on the modern transport, after CALAME-15 parity).
-3. **Freshness** — publish/disable/edit visible to new sessions without
+3. **Freshness** (done) — publish/disable/edit visible to new sessions without
    restart (no cached copy), and an edit of a published skill (back to draft)
    withdraws it.
 4. **Turn publication on** — register `registerProfileSkillsRoute(app, state,

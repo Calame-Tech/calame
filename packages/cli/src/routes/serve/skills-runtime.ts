@@ -1,18 +1,19 @@
 /**
- * Experimental prototype of the MCP Skills extension (SEP-2640), served with
+ * MCP Skills extension (SEP-2640) on the profile's MCP endpoint, served with
  * the TypeScript server SDK v2 (`SkillsExtension` + `createMcpHandler`).
  *
- * Scope is deliberately tiny:
- *   - disabled by default; enabled only by `CALAME_EXPERIMENTAL_SKILLS_PROFILE`
- *     naming exactly one profile (`<profile>` for the default tenant, or
- *     `<tenant>/<profile>`);
- *   - only 2026-07-28 (modern) requests reach it — 2025-era traffic on the same
- *     profile keeps the legacy v1 path, so the extension is never announced there;
+ *   - only 2026-07-28 (modern) requests reach it — 2025-era traffic keeps the
+ *     legacy v1 path, so the extension is never announced there;
  *   - requires Node >= 20 (the v2 SDK's engine floor; it relies on
  *     `globalThis.crypto` for the manifest digests) — inert on older runtimes;
- *   - serves one static skill, `retrouver-decision/SKILL.md` (« Retrouver une
- *     décision et la sourcer »), embedded as a constant in
- *     `skills-retrouver-decision.ts`. It is a method only: it grants no access;
+ *   - serves exactly `ProfileSkillStore.listPublished` for the tenant and
+ *     profile resolved by `serve.ts` from the route and the authenticated
+ *     credential (never from client input). The store is queried on every
+ *     request — discovery and each read — so a publication, a deactivation or
+ *     an edit (back to draft) applies to the next request, even on a
+ *     connection already open, without restart nor per-profile setting.
+ *     Drafts, disabled skills and other profiles' or tenants' skills are never
+ *     served. A skill is a method only: it grants no access;
  *   - on the same connection, re-exposes every enabled tool already
  *     registered on the profile's v1 server for this request (by
  *     `registerToolsViaAdapters` or the legacy `registerDynamicTools` path):
@@ -20,7 +21,7 @@
  *     and output schemas, annotations, `_meta` and handler closure — so the
  *     profile, source, folder, table, scope and masking checks are the
  *     existing ones. A tool the profile does not grant is never registered on
- *     the v1 server, hence simply absent here too.
+ *     the v1 server, hence simply absent here too. Skills never change it.
  *
  * `serve.ts` calls it only after authentication, rate limiting, the
  * active-profile check, configuration resolution and tool registration, and
@@ -30,39 +31,59 @@ import type { Request, Response } from 'express';
 import type { RegisteredTool as LegacyRegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import type { Skill } from '@modelcontextprotocol/server/ext/skills';
-import { DEFAULT_TENANT_ID } from '../../tenancy.js';
-import {
-  RETROUVER_DECISION_SKILL_MD,
-  RETROUVER_DECISION_SKILL_NAME,
-} from './skills-retrouver-decision.js';
+import type { CalameDatabase } from '../../database.js';
+import { ProfileSkillStore, type ProfileSkill, type SkillScope } from '../../profile-skills.js';
 
-export const SKILLS_PROTOTYPE_ENV = 'CALAME_EXPERIMENTAL_SKILLS_PROFILE';
+/** The v2 SDK declares `engines.node >= 20`; below that the extension stays off. */
+export const SKILLS_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[0]) >= 20;
 
-/** Document tools the skill relies on (all v1 tools are bridged, these included). */
-export const SKILLS_PROTOTYPE_DOCUMENT_TOOLS = ['rag_search', 'rag_get_document'] as const;
-
-const SKILL_NAME = RETROUVER_DECISION_SKILL_NAME;
-const SKILL_MD_URI = `skill://${SKILL_NAME}/SKILL.md`;
-const SEGMENT = /^[A-Za-z0-9_-]+$/;
-
-/** The v2 SDK declares `engines.node >= 20`; below that the prototype stays off. */
-export const SKILLS_PROTOTYPE_SUPPORTED = Number(process.versions.node.split('.')[0]) >= 20;
-
-/** The single (tenant, profile) the prototype is enabled for, or null when disabled. */
-export function getSkillsPrototypeTarget(): { tenantId: string; profileName: string } | null {
-  if (!SKILLS_PROTOTYPE_SUPPORTED) return null;
-  const raw = process.env[SKILLS_PROTOTYPE_ENV]?.trim();
-  if (!raw) return null;
-  const parts = raw.split('/');
-  if (parts.length > 2 || !parts.every((p) => SEGMENT.test(p))) return null;
-  return parts.length === 2
-    ? { tenantId: parts[0], profileName: parts[1] }
-    : { tenantId: DEFAULT_TENANT_ID, profileName: parts[0] };
+/** URI of a published skill's single file. */
+export function skillMarkdownUri(slug: string): string {
+  return `skill://${slug}/SKILL.md`;
 }
 
-export function isSkillsPrototypeProfile(tenantId: string, profileName: string): boolean {
-  const target = getSkillsPrototypeTarget();
-  return target !== null && target.tenantId === tenantId && target.profileName === profileName;
+/**
+ * `SKILL.md` text served for a stored skill: frontmatter `name` (the slug) and
+ * `description` (JSON-quoted, a valid YAML double-quoted scalar), then the
+ * stored instructions verbatim — the inverse of `parseSkillMarkdown`.
+ */
+export function toSkillMarkdown(
+  skill: Pick<ProfileSkill, 'slug' | 'description' | 'instructions'>,
+): string {
+  return [
+    '---',
+    `name: ${skill.slug}`,
+    `description: ${JSON.stringify(skill.description)}`,
+    '---',
+    '',
+    skill.instructions,
+    '',
+  ].join('\n');
+}
+
+type PublishedSkills = Map<string, { text: string; entry: Skill }>;
+
+/** Published skills of the scope, read from the store now (no cached copy). */
+async function loadPublishedSkills(
+  db: CalameDatabase | null,
+  scope: SkillScope,
+  onInvalid: (slug: string, error: unknown) => void,
+): Promise<PublishedSkills> {
+  const published: PublishedSkills = new Map();
+  if (!db) return published;
+  const { skillEntry } = await import('@modelcontextprotocol/server/ext/skills');
+  for (const skill of new ProfileSkillStore(db).listPublished(scope)) {
+    const text = toSkillMarkdown(skill);
+    try {
+      published.set(skillMarkdownUri(skill.slug), {
+        text,
+        entry: await skillEntry(skill.slug, { 'SKILL.md': text }),
+      });
+    } catch (error) {
+      onInvalid(skill.slug, error);
+    }
+  }
+  return published;
 }
 
 /** Express (already body-parsed) request → web-standard Request. */
@@ -77,21 +98,13 @@ function toWebRequest(req: Request): globalThis.Request {
   return new Request(url, { method: 'POST', headers, body: JSON.stringify(req.body ?? null) });
 }
 
-let fixturePromise: Promise<{ text: string; entry: Skill }> | undefined;
-
-function loadFixture(): Promise<{ text: string; entry: Skill }> {
-  fixturePromise ??= (async () => {
-    const { skillEntry } = await import('@modelcontextprotocol/server/ext/skills');
-    const text = RETROUVER_DECISION_SKILL_MD;
-    return { text, entry: await skillEntry(SKILL_NAME, { 'SKILL.md': text }) };
-  })();
-  fixturePromise.catch(() => {
-    fixturePromise = undefined;
-  });
-  return fixturePromise;
-}
-
-export interface SkillsPrototypeOptions {
+export interface ProfileSkillsOptions {
+  /** Internal database holding `profile_skills` (null: no skill served). */
+  db: CalameDatabase | null;
+  /** Tenant resolved from the route and the authenticated credential. */
+  tenantId: string;
+  /** Called when a stored skill is rejected by the SDK rules (skipped). */
+  onInvalidSkill?: (slug: string, error: unknown) => void;
   /** Same `initialize.instructions` text as the v1 server of this request. */
   instructions?: string;
   /** Tools registered on this request's v1 server, by name. */
@@ -103,11 +116,11 @@ export interface SkillsPrototypeOptions {
  * (2026-07-28) request. Returns false — without touching `res` — for 2025-era
  * requests, which the caller then serves on the legacy path.
  */
-export async function serveSkillsPrototype(
+export async function serveProfileSkills(
   req: Request,
   res: Response,
   profileName: string,
-  { instructions, registeredTools }: SkillsPrototypeOptions,
+  { db, tenantId, onInvalidSkill, instructions, registeredTools }: ProfileSkillsOptions,
 ): Promise<boolean> {
   const { createMcpHandler, isLegacyRequest, McpServer } =
     await import('@modelcontextprotocol/server');
@@ -115,13 +128,20 @@ export async function serveSkillsPrototype(
   if (await isLegacyRequest(webRequest, req.body)) return false;
 
   const { SkillsExtension } = await import('@modelcontextprotocol/server/ext/skills');
-  const { text, entry } = await loadFixture();
+  // Read once per HTTP request (each request is stateless): every discovery
+  // or read sees the store as it is now.
+  let pending: Promise<PublishedSkills> | undefined;
+  const published = () =>
+    (pending ??= loadPublishedSkills(db, { tenantId, profileName }, onInvalidSkill ?? (() => {})));
   // No `readDirectory`: the extension does not declare `directoryRead`.
   const skills = new SkillsExtension({
     source: {
-      list: async () => ({ skills: [entry] }),
-      get: async (uri) => (uri === SKILL_MD_URI ? entry : undefined),
-      read: async (uri) => (uri === SKILL_MD_URI ? { text, mimeType: 'text/markdown' } : undefined),
+      list: async () => ({ skills: [...(await published()).values()].map((s) => s.entry) }),
+      get: async (uri) => (await published()).get(uri)?.entry,
+      read: async (uri) => {
+        const skill = (await published()).get(uri);
+        return skill ? { text: skill.text, mimeType: 'text/markdown' } : undefined;
+      },
     },
     onWarning: () => {},
   });

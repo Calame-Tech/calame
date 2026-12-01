@@ -1,5 +1,5 @@
 import type { Express, Request, Response } from 'express';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { getConnector } from '@calame/connectors';
 import type { AppState, ConnectionState } from '../state.js';
@@ -37,6 +37,7 @@ import { mergeConfigurations } from './serve/tool-merger.js';
 import { verifyBearerToken } from './serve/bearer-auth.js';
 import { registerToolsViaAdapters } from './serve/registration.js';
 import { createOnWriteRequest } from './serve/write-wiring.js';
+import { isSkillsPrototypeProfile, serveSkillsPrototype } from './serve/skills-prototype.js';
 
 // Re-exports preserving the public API of this module. Other route files and
 // tests import these symbols from './serve.js'; they now live in the serve/*
@@ -427,6 +428,12 @@ export function registerServeRoute(app: Express, state: AppState): void {
       // that ignore `initialize.instructions`. Only tracked when non-empty.
       const toolDescriptionSuffix = buildToolDescriptionSuffix(profile);
       const registeredTools = toolDescriptionSuffix ? trackRegisteredTools(mcpServer) : undefined;
+      // Experimental SEP-2640 skills prototype (opt-in test profile only): keep
+      // the tool handles so the v2 server below reuses these exact handlers.
+      const skillsPrototypeTools =
+        authMode !== 'open' && isSkillsPrototypeProfile(tenantId, profileName)
+          ? (trackRegisteredTools(mcpServer) as unknown as Map<string, RegisteredTool>)
+          : undefined;
 
       // Determines whether tool descriptions use raw DB names or human-readable labels.
       const responseMode = profile.responseMode ?? 'friendly';
@@ -666,6 +673,19 @@ export function registerServeRoute(app: Express, state: AppState): void {
       }
 
       if (registeredTools) appendAiInstructionsToRagTools(registeredTools, toolDescriptionSuffix);
+
+      // Modern (2026-07-28) requests on the opt-in profile are served by the v2
+      // skills handler, which re-exposes the document tools registered above.
+      // Everything else falls through to the unchanged path below.
+      if (
+        skillsPrototypeTools &&
+        (await serveSkillsPrototype(req, res, profileName, {
+          instructions,
+          registeredTools: skillsPrototypeTools,
+        }))
+      ) {
+        return;
+      }
 
       // Create a stateless transport (no session management)
       const transport = new StreamableHTTPServerTransport({

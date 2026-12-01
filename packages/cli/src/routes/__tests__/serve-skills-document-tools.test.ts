@@ -1,7 +1,8 @@
 /**
- * SEP-2640 skills prototype: `rag_search` and `rag_get_document` on the opt-in
- * 2026-07-28 connection, bridged from the tools `registerToolsViaAdapters`
- * registers through the real `registerMergedDocumentRagTools` handlers.
+ * SEP-2640 skills prototype: `rag_search` and `rag_get_document` (among every
+ * other tool of the profile) on the opt-in 2026-07-28 connection, bridged from
+ * the tools `registerToolsViaAdapters` registers through the real
+ * `registerMergedDocumentRagTools` handlers.
  *
  * Fixtures only: a throwaway SQLite file, throwaway tokens, in-memory profiles
  * and an in-memory document index holding strictly fictitious notes. The
@@ -287,7 +288,7 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
   }
 
   describe('opt-in 2026-07-28 connection', () => {
-    it('exposes rag_search and rag_get_document with the legacy descriptions and schemas', async () => {
+    it('exposes every legacy tool, rag_search and rag_get_document included, with the legacy descriptions and schemas', async () => {
       const legacy = await legacyClient(`/mcp/${ENABLED}`, token(ENABLED));
       const legacyTools = new Map((await legacy.listTools()).tools.map((t) => [t.name, t]));
       const legacyInstructions = legacy.getInstructions();
@@ -296,11 +297,15 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
       enable();
       const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
       const { tools } = await client.listTools();
-      expect(tools.map((t) => t.name).sort()).toEqual([...SKILLS_PROTOTYPE_DOCUMENT_TOOLS].sort());
+      expect(tools.map((t) => t.name).sort()).toEqual([...legacyTools.keys()].sort());
+      expect(tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining([...SKILLS_PROTOTYPE_DOCUMENT_TOOLS]),
+      );
       for (const tool of tools) {
         const before = legacyTools.get(tool.name)!;
         expect(tool.description).toBe(before.description);
-        expect(tool.description).toContain('Consignes fictives A');
+        if (tool.name.startsWith('rag_'))
+          expect(tool.description).toContain('Consignes fictives A');
         expect(tool.inputSchema.properties).toEqual(before.inputSchema.properties);
         expect(tool.inputSchema.required ?? []).toEqual(before.inputSchema.required ?? []);
       }
@@ -382,9 +387,16 @@ describe.skipIf(!SKILLS_PROTOTYPE_SUPPORTED)('SEP-2640 skills prototype — docu
           },
         },
       } as ServeProfile;
+      const legacy = await legacyClient(`/mcp/${ENABLED}`, token(ENABLED));
+      const legacyNames = (await legacy.listTools()).tools.map((t) => t.name).sort();
+      await legacy.close();
+      expect(legacyNames).not.toContain('rag_get_document');
+
       enable();
       const client = await modernClient(`/mcp/${ENABLED}`, token(ENABLED));
-      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['rag_search']);
+      const names = (await client.listTools()).tools.map((t) => t.name).sort();
+      expect(names).toEqual(legacyNames);
+      expect(names).toContain('rag_search');
       await client.close();
     });
   });

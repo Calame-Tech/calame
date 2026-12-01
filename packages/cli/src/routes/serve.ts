@@ -675,7 +675,7 @@ export function registerServeRoute(app: Express, state: AppState): void {
       if (registeredTools) appendAiInstructionsToRagTools(registeredTools, toolDescriptionSuffix);
 
       // Modern (2026-07-28) requests on the opt-in profile are served by the v2
-      // skills handler, which re-exposes the document tools registered above.
+      // skills handler, which re-exposes the tools registered above.
       // Everything else falls through to the unchanged path below.
       if (
         skillsPrototypeTools &&

@@ -273,7 +273,8 @@
       "status": {
         "draft": "Brouillon",
         "published": "Publié",
-        "disabled": "Désactivé"
+        "disabled": "Désactivé",
+        "notServed": "Non servi"
       },
       "create": {
         "template": "Ajouter depuis le modèle « Retrouver une décision »",
@@ -296,7 +297,8 @@
           "draft": "État : brouillon, non publié. Enregistrer ne publie pas ; utilisez « Publier » pour le servir aux clients MCP.",
           "published": "État : publié. Servi aux clients MCP de ce profil ; toute modification enregistrée le repasse en brouillon.",
           "disabled": "État : désactivé. N'est plus servi aux clients MCP ; « Publier » le rend de nouveau disponible."
-        }
+        },
+        "unavailableNotice": "État : {status}. La publication n'est pas disponible sur ce profil (voir ci-dessus) ; le brouillon reste modifiable et enregistrable."
       },
       "errors": {
         "loadFailed": "Impossible de charger les skills de ce profil.",
@@ -338,6 +340,10 @@
       "actions": {
         "publish": "Publier",
         "disable": "Désactiver"
+      },
+      "unavailable": {
+        "profile_unauthenticated": "Publication indisponible : ce profil est ouvert (sans authentification) et son serveur MCP ne sert pas de skills. Passez le profil en authentification par jeton, OAuth ou externe pour publier. Les brouillons restent modifiables.",
+        "node_unsupported": "Publication indisponible : ce serveur Calame tourne sous une version de Node.js antérieure à 20 et ne peut pas servir les skills MCP. Les brouillons restent modifiables."
       }
     }
   },

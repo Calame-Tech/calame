@@ -14,6 +14,10 @@
 // the server reports `runtime.wired` and `publicationEnabled`; a skill is never
 // labelled as published while `runtime.wired` is false, and a refusal or a
 // failure is always shown as an error, never as a success.
+// Publish is offered only when the server also reports `publishable`: the MCP
+// endpoint serves skills only on an authenticated profile under Node >= 20
+// (`unavailableReason` otherwise, explained here); drafts stay editable and a
+// stored published skill that is not served is labelled « Non servi ».
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl/react';
@@ -42,10 +46,17 @@ export interface ProfileSkillView {
   updatedAt: string;
 }
 
+type UnavailableReason = 'profile_unauthenticated' | 'node_unsupported';
+
 interface RuntimeStatus {
   wired: boolean;
   publicationEnabled: boolean;
+  /** Publish is possible: the profile's MCP endpoint serves skills. */
+  publishable?: boolean;
+  unavailableReason?: UnavailableReason | null;
 }
+
+const UNAVAILABLE_REASONS: readonly string[] = ['profile_unauthenticated', 'node_unsupported'];
 
 /** Server-computed: tools checked in skill texts and those the profile authorizes. */
 interface ToolAccess {
@@ -98,6 +109,7 @@ interface ApiErrorBody {
   success?: boolean;
   code?: string;
   field?: string;
+  reason?: string;
   message?: string;
 }
 
@@ -137,6 +149,13 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
   const errorMessage = useCallback(
     (body: ApiErrorBody, fallback: string): string => {
       const code = body.code as (typeof KNOWN_ERROR_CODES)[number] | undefined;
+      if (
+        code === 'skill_publication_unavailable' &&
+        body.reason &&
+        UNAVAILABLE_REASONS.includes(body.reason)
+      ) {
+        return t(`unavailable.${body.reason as UnavailableReason}`);
+      }
       if (code && (KNOWN_ERROR_CODES as readonly string[]).includes(code)) {
         return t(`errors.${code}`, { field: body.field ?? '' });
       }
@@ -313,9 +332,17 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
     }
   };
 
-  /** Status label; never « Publié » while the runtime does not serve skills. */
-  const statusLabel = (status: SkillStatus) =>
-    runtime.wired ? t(`status.${status}`) : t('status.draft');
+  // Why this profile's endpoint does not serve skills (null: it does).
+  const unavailableReason =
+    runtime.unavailableReason && UNAVAILABLE_REASONS.includes(runtime.unavailableReason)
+      ? runtime.unavailableReason
+      : null;
+  /** Status label; never « Publié » while the profile's endpoint does not serve skills. */
+  const statusLabel = (status: SkillStatus) => {
+    if (!runtime.wired) return t('status.draft');
+    if (status === 'published' && unavailableReason) return t('status.notServed');
+    return t(`status.${status}`);
+  };
 
   const missingTools = toolAccess
     ? requiredSkillTools(fields, toolAccess.checkedTools).filter(
@@ -325,6 +352,7 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
   const editedSkill =
     editing && editing !== 'new' ? skills.find((skill) => skill.id === editing) : undefined;
   const canTransition = runtime.wired && runtime.publicationEnabled && !!editedSkill;
+  const canPublish = canTransition && runtime.publishable === true && !unavailableReason;
   // Publishing applies to the stored text: unsaved edits must be saved first.
   const dirty =
     !!editedSkill &&
@@ -354,6 +382,11 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
       {!runtime.wired && (
         <p className="text-xs text-amber-300/90 mb-2" data-testid="skills-not-wired">
           {t('notWired')}
+        </p>
+      )}
+      {runtime.wired && unavailableReason && (
+        <p className="text-xs text-amber-300/90 mb-2" data-testid="skills-publication-unavailable">
+          {t(`unavailable.${unavailableReason}`)}
         </p>
       )}
 
@@ -540,7 +573,7 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
             <p className="text-xs text-gray-500 mt-1">
               {t('example.notice', { server: serverName })}
             </p>
-            {runtime.wired && editedSkill?.status !== 'published' && (
+            {runtime.wired && (editedSkill?.status !== 'published' || unavailableReason) && (
               <p className="text-xs text-amber-300/90 mt-1">{t('example.notServed')}</p>
             )}
           </div>
@@ -551,11 +584,13 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
           ) : (
             editedSkill && (
               <p className="text-xs text-gray-400" data-testid="skill-editor-status">
-                {t(`editor.statusNotice.${editedSkill.status}`)}
+                {unavailableReason
+                  ? t('editor.unavailableNotice', { status: statusLabel(editedSkill.status) })
+                  : t(`editor.statusNotice.${editedSkill.status}`)}
               </p>
             )
           )}
-          {canTransition && dirty && (
+          {canPublish && dirty && (
             <p className="text-xs text-amber-300/90" data-testid="skill-save-before-publish">
               {t('editor.saveBeforePublish')}
             </p>
@@ -583,7 +618,7 @@ export default function SkillsSection({ profileName }: SkillsSectionProps) {
                 {t('actions.disable')}
               </button>
             )}
-            {canTransition && editedSkill.status !== 'published' && (
+            {canPublish && editedSkill.status !== 'published' && (
               <button
                 type="button"
                 className="px-3 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-medium transition-all duration-200 disabled:opacity-50"

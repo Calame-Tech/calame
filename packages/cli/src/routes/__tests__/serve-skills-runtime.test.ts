@@ -34,6 +34,7 @@ import {
 import {
   SKILLS_RUNTIME_SUPPORTED,
   skillMarkdownUri,
+  skillPublicationBlocker,
   toSkillMarkdown,
 } from '../serve/skills-runtime.js';
 import { RETROUVER_DECISION_SKILL_NAME } from '../serve/skills-retrouver-decision.js';
@@ -49,6 +50,22 @@ const CONTENT: SkillContent = {
   description: 'Résumer un dossier fictif : « citations » et #étiquettes.',
   instructions: '# Synthèse fictive\n\n1. Chercher avec `rag_search`.\n2. Citer mot pour mot.',
 };
+
+// Same rule as the admin publish route (runs on every Node version).
+describe('skill publication eligibility (shared by the admin API and the MCP endpoint)', () => {
+  it('requires an authenticated profile and Node >= 20', () => {
+    expect(skillPublicationBlocker('token', true)).toBeNull();
+    expect(skillPublicationBlocker(undefined, true)).toBeNull();
+    expect(skillPublicationBlocker('oauth', true)).toBeNull();
+    expect(skillPublicationBlocker('external', true)).toBeNull();
+    expect(skillPublicationBlocker('open', true)).toBe('profile_unauthenticated');
+    expect(skillPublicationBlocker('token', false)).toBe('node_unsupported');
+    expect(skillPublicationBlocker('open', false)).toBe('profile_unauthenticated');
+    expect(skillPublicationBlocker('token')).toBe(
+      SKILLS_RUNTIME_SUPPORTED ? null : 'node_unsupported',
+    );
+  });
+});
 
 // The v2 SDK requires Node >= 20 (CI also runs Node 18, where the runtime is
 // inert); the v2 client is therefore imported lazily, inside the suite.
@@ -302,6 +319,17 @@ describe.skipIf(!SKILLS_RUNTIME_SUPPORTED)('SEP-2640 skills runtime', () => {
       expect(await listed(`/mcp/acme/${ENABLED}`, token(ENABLED, 'acme'))).toEqual([
         'autre-tenant',
       ]);
+    });
+
+    it('an open (unauthenticated) profile never serves skills, even a stored published one', async () => {
+      const OPEN = 'open-profile';
+      state.serveProfiles[OPEN] = { ...profile(OPEN), authMode: 'open' } as ServeProfile;
+      state.activeProfileNames.add(OPEN);
+      // Stored directly (the admin API refuses this publication).
+      const skill = published({}, scope(OPEN));
+      const r = await modern(`/mcp/${OPEN}`, undefined, 'server/discover');
+      expect(r.text).not.toContain(EXT);
+      await expectNotServed(skill.slug, `/mcp/${OPEN}`);
     });
 
     it('credentials are checked before any skill is served', async () => {

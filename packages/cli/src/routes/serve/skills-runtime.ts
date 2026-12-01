@@ -37,6 +37,24 @@ import { ProfileSkillStore, type ProfileSkill, type SkillScope } from '../../pro
 /** The v2 SDK declares `engines.node >= 20`; below that the extension stays off. */
 export const SKILLS_RUNTIME_SUPPORTED = Number(process.versions.node.split('.')[0]) >= 20;
 
+/** Why a profile cannot publish skills (the MCP endpoint would not serve them). */
+export type SkillPublicationBlocker = 'profile_unauthenticated' | 'node_unsupported';
+
+/**
+ * Single eligibility rule shared by the admin API (`POST …/publish`) and the
+ * MCP endpoint (`serve.ts`): skills are served — hence publishable — only on
+ * an authenticated profile (`authMode` other than `open`; unset means `token`,
+ * like `serve.ts`) and on Node >= 20. Returns null when eligible.
+ */
+export function skillPublicationBlocker(
+  authMode: string | undefined,
+  runtimeSupported: boolean = SKILLS_RUNTIME_SUPPORTED,
+): SkillPublicationBlocker | null {
+  if ((authMode ?? 'token') === 'open') return 'profile_unauthenticated';
+  if (!runtimeSupported) return 'node_unsupported';
+  return null;
+}
+
 /** URI of a published skill's single file. */
 export function skillMarkdownUri(slug: string): string {
   return `skill://${slug}/SKILL.md`;

@@ -20,6 +20,11 @@
  * Publication is wired to the MCP runtime (SEP-2640, `serve/skills-runtime.ts`):
  * `app.ts` registers the route with `publicationEnabled: true`. Without that
  * option the transition routes answer 409 `skill_publication_unavailable`.
+ * Publishing also follows the endpoint's own eligibility rule
+ * (`skillPublicationBlocker`: authenticated profile, Node >= 20): otherwise
+ * `POST …/publish` answers 409 `skill_publication_unavailable` with a `reason`
+ * and leaves the status untouched. Drafts stay creatable and editable, and a
+ * published skill can always be disabled.
  * Contract: docs/mcp-skills.md.
  */
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
@@ -49,6 +54,11 @@ import {
   missingSkillTools,
   resolveProfileSkillTools,
 } from '../profile-skill-tools.js';
+import {
+  SKILLS_RUNTIME_SUPPORTED,
+  skillPublicationBlocker,
+  type SkillPublicationBlocker,
+} from './serve/skills-runtime.js';
 
 const ADMIN_COOKIE = 'calame_session';
 
@@ -72,6 +82,8 @@ export interface ProfileSkillsRouteOptions {
    * runtime serves published skills (SEP-2640). Defaults to `false`.
    */
   publicationEnabled?: boolean;
+  /** Test hook: whether the MCP skills runtime runs here (default: Node >= 20). */
+  runtimeSupported?: boolean;
 }
 
 const STATUS_BY_CODE: Record<SkillErrorCode, number> = {
@@ -112,6 +124,7 @@ export function registerProfileSkillsRoute(
   options: ProfileSkillsRouteOptions = {},
 ): void {
   const publicationEnabled = options.publicationEnabled === true;
+  const runtimeSupported = options.runtimeSupported ?? SKILLS_RUNTIME_SUPPORTED;
 
   async function getDb(): Promise<CalameDatabase> {
     if (!state.db) {
@@ -122,17 +135,25 @@ export function registerProfileSkillsRoute(
     return state.db;
   }
 
-  /** True when `profileName` exists in the profile blob of `tenantId`. */
-  function profileExists(db: CalameDatabase, tenantId: string, profileName: string): boolean {
+  /** `profileName` from the profile blob of `tenantId`, or null when absent. */
+  function loadProfile(
+    db: CalameDatabase,
+    tenantId: string,
+    profileName: string,
+  ): { authMode?: string } | null {
     const row = db.raw
       .prepare("SELECT data FROM profiles WHERE key = 'main' AND tenant_id = ?")
       .get(tenantId) as { data: string } | undefined;
-    if (!row) return false;
+    if (!row) return null;
     try {
       const data = JSON.parse(row.data) as { profiles?: Record<string, unknown> };
-      return !!data.profiles && Object.prototype.hasOwnProperty.call(data.profiles, profileName);
+      if (!data.profiles || !Object.prototype.hasOwnProperty.call(data.profiles, profileName)) {
+        return null;
+      }
+      const profile = data.profiles[profileName];
+      return profile && typeof profile === 'object' ? (profile as { authMode?: string }) : {};
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -143,7 +164,12 @@ export function registerProfileSkillsRoute(
   async function resolveScope(
     req: Request,
     res: Response,
-  ): Promise<{ db: CalameDatabase; store: ProfileSkillStore; scope: SkillScope } | null> {
+  ): Promise<{
+    db: CalameDatabase;
+    store: ProfileSkillStore;
+    scope: SkillScope;
+    runtime: RuntimeStatus;
+  } | null> {
     if (!getAdminUser(req, state)) {
       res.status(403).json({ success: false, message: 'Admin access required.' });
       return null;
@@ -151,11 +177,17 @@ export function registerProfileSkillsRoute(
     const db = await getDb();
     const tenantId = getTenantId(req);
     const profileName = req.params.name as string;
-    if (!profileExists(db, tenantId, profileName)) {
+    const profile = loadProfile(db, tenantId, profileName);
+    if (!profile) {
       res.status(404).json({ success: false, message: `Profile "${profileName}" not found.` });
       return null;
     }
-    return { db, store: new ProfileSkillStore(db), scope: { tenantId, profileName } };
+    return {
+      db,
+      store: new ProfileSkillStore(db),
+      scope: { tenantId, profileName },
+      runtime: runtimeStatus(profile.authMode),
+    };
   }
 
   /**
@@ -210,11 +242,24 @@ export function registerProfileSkillsRoute(
     };
   }
 
-  const runtimeStatus = () => ({
-    // The modern MCP transport serves `listPublished` (serve/skills-runtime.ts).
-    wired: true,
-    publicationEnabled,
-  });
+  interface RuntimeStatus {
+    wired: true;
+    publicationEnabled: boolean;
+    /** Publish is offered: enabled and the profile's endpoint serves skills. */
+    publishable: boolean;
+    unavailableReason: SkillPublicationBlocker | null;
+  }
+
+  function runtimeStatus(authMode: string | undefined): RuntimeStatus {
+    const blocker = skillPublicationBlocker(authMode, runtimeSupported);
+    return {
+      // The modern MCP transport serves `listPublished` (serve/skills-runtime.ts).
+      wired: true,
+      publicationEnabled,
+      publishable: publicationEnabled && blocker === null,
+      unavailableReason: blocker,
+    };
+  }
 
   app.get(
     '/api/profiles/:name/skills',
@@ -226,7 +271,7 @@ export function registerProfileSkillsRoute(
         success: true,
         skills: ctx.store.list(ctx.scope).map(tools.view),
         limits: SKILL_LIMITS,
-        runtime: runtimeStatus(),
+        runtime: ctx.runtime,
         toolAccess: tools.access,
       });
     }),
@@ -250,7 +295,7 @@ export function registerProfileSkillsRoute(
       res.json({
         success: true,
         skill: tools.view(skill),
-        runtime: runtimeStatus(),
+        runtime: ctx.runtime,
         toolAccess: tools.access,
       });
     }),
@@ -305,7 +350,7 @@ export function registerProfileSkillsRoute(
         return;
       }
       await audit(ctx.scope, 'created', created.value);
-      res.status(201).json({ success: true, skill: created.value, runtime: runtimeStatus() });
+      res.status(201).json({ success: true, skill: created.value, runtime: ctx.runtime });
     }),
   );
 
@@ -328,7 +373,7 @@ export function registerProfileSkillsRoute(
         return;
       }
       await audit(ctx.scope, 'updated', updated.value);
-      res.json({ success: true, skill: updated.value, runtime: runtimeStatus() });
+      res.json({ success: true, skill: updated.value, runtime: ctx.runtime });
     }),
   );
 
@@ -355,13 +400,26 @@ export function registerProfileSkillsRoute(
           });
           return;
         }
+        const blocker = ctx.runtime.unavailableReason;
+        if (action === 'publish' && blocker) {
+          res.status(409).json({
+            success: false,
+            code: 'skill_publication_unavailable',
+            reason: blocker,
+            message:
+              blocker === 'profile_unauthenticated'
+                ? 'Skill publication requires an authenticated profile: an open profile does not serve skills.'
+                : 'Skill publication requires Node.js 20 or later: this server cannot serve skills.',
+          });
+          return;
+        }
         const result = ctx.store.transition(ctx.scope, req.params.id as string, action);
         if (!result.ok) {
           sendError(res, result);
           return;
         }
         await audit(ctx.scope, action === 'publish' ? 'published' : 'disabled', result.value);
-        res.json({ success: true, skill: result.value, runtime: runtimeStatus() });
+        res.json({ success: true, skill: result.value, runtime: ctx.runtime });
       }),
     );
   }

@@ -273,7 +273,8 @@
       "status": {
         "draft": "Draft",
         "published": "Published",
-        "disabled": "Disabled"
+        "disabled": "Disabled",
+        "notServed": "Not served"
       },
       "create": {
         "template": "Add from the “Find a decision” template",
@@ -296,7 +297,8 @@
           "draft": "Status: draft, not published. Saving does not publish; use “Publish” to serve it to MCP clients.",
           "published": "Status: published. Served to this profile's MCP clients; any saved change puts it back to draft.",
           "disabled": "Status: disabled. No longer served to MCP clients; “Publish” makes it available again."
-        }
+        },
+        "unavailableNotice": "Status: {status}. Publishing is not available on this profile (see above); the draft can still be edited and saved."
       },
       "errors": {
         "loadFailed": "Couldn't load this profile's skills.",
@@ -338,6 +340,10 @@
       "actions": {
         "publish": "Publish",
         "disable": "Disable"
+      },
+      "unavailable": {
+        "profile_unauthenticated": "Publishing unavailable: this profile is open (no authentication) and its MCP server does not serve skills. Switch the profile to token, OAuth or external authentication to publish. Drafts remain editable.",
+        "node_unsupported": "Publishing unavailable: this Calame server runs a Node.js version older than 20 and cannot serve MCP skills. Drafts remain editable."
       }
     }
   },

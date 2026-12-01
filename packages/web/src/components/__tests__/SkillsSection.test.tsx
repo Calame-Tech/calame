@@ -32,9 +32,16 @@ function installSkillsBackend(
     checkedTools: CHECKED_TOOLS,
     availableTools: [],
   },
-  runtime: { wired: boolean; publicationEnabled: boolean } = {
+  runtime: {
+    wired: boolean;
+    publicationEnabled: boolean;
+    publishable?: boolean;
+    unavailableReason?: string | null;
+  } = {
     wired: true,
     publicationEnabled: true,
+    publishable: true,
+    unavailableReason: null,
   },
 ) {
   const skills = initial.map((s) => ({ ...s }));
@@ -156,6 +163,13 @@ async function click(name: string) {
 const s = en.mcpDetail.skills;
 
 const NOT_WIRED = { wired: false, publicationEnabled: false };
+
+const OPEN_PROFILE = {
+  wired: true,
+  publicationEnabled: true,
+  publishable: false,
+  unavailableReason: 'profile_unauthenticated',
+};
 
 describe('SkillsSection', () => {
   beforeEach(() => {
@@ -534,6 +548,61 @@ describe('SkillsSection', () => {
       expect(screen.getByRole('alert').textContent).toBe(s.errors.disableFailed);
       expect(screen.queryByText(s.disabled)).toBeNull();
       expect(screen.getByTestId('skill-status').textContent).toBe(s.status.published);
+    });
+
+    it('on an open profile, explains why and offers no Publish, but keeps drafts editable', async () => {
+      const backend = installSkillsBackend([sample()], undefined, OPEN_PROFILE);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      expect(screen.getByTestId('skills-publication-unavailable').textContent).toBe(
+        s.unavailable.profile_unauthenticated,
+      );
+      await click('Ma procédure /ma-procedure Draft');
+      expect(screen.queryByRole('button', { name: s.actions.publish })).toBeNull();
+      expect(screen.getByTestId('skill-editor-status').textContent).toBe(
+        s.editor.unavailableNotice.replace('{status}', s.status.draft),
+      );
+      fireEvent.change(field('skill-name-input'), { target: { value: 'Renommé' } });
+      await click(s.editor.saveDraft);
+      expect(backend.calls.some((c) => c.method === 'PATCH')).toBe(true);
+      expect(backend.skills[0]).toMatchObject({ name: 'Renommé', status: 'draft' });
+      expect(backend.calls.some((c) => c.url.endsWith('/publish'))).toBe(false);
+    });
+
+    it('never labels a stored published skill « Published » when the endpoint cannot serve it', async () => {
+      installSkillsBackend([sample({ status: 'published' })], undefined, {
+        ...OPEN_PROFILE,
+        unavailableReason: 'node_unsupported',
+      });
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      expect(screen.getByTestId('skills-publication-unavailable').textContent).toBe(
+        s.unavailable.node_unsupported,
+      );
+      expect(screen.getByTestId('skill-status').textContent).toBe(s.status.notServed);
+      await click(`Ma procédure /ma-procedure ${s.status.notServed}`);
+      expect(screen.queryByRole('button', { name: s.actions.publish })).toBeNull();
+      // It can still be withdrawn.
+      expect(screen.getByRole('button', { name: s.actions.disable })).toBeTruthy();
+    });
+
+    it('shows the server reason when publication is unavailable, in French, without success', async () => {
+      localStorage.setItem('calame-locale', 'fr');
+      const f = fr.mcpDetail.skills;
+      const backend = installSkillsBackend([sample()]);
+      render(<SkillsSection profileName="docs" />);
+      await flushEffects();
+      await click(`Ma procédure /ma-procedure ${f.status.draft}`);
+      backend.failNext(409, {
+        success: false,
+        code: 'skill_publication_unavailable',
+        reason: 'node_unsupported',
+      });
+      await click(f.actions.publish);
+      expect(screen.getByRole('alert').textContent).toBe(f.unavailable.node_unsupported);
+      expect(screen.queryByText(f.published)).toBeNull();
+      expect(screen.getByTestId('skill-status').textContent).toBe(f.status.draft);
+      expect(backend.skills[0].status).toBe('draft');
     });
 
     it('renders the actions, states and errors in French', async () => {

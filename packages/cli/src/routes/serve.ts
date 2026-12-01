@@ -37,7 +37,7 @@ import { mergeConfigurations } from './serve/tool-merger.js';
 import { verifyBearerToken } from './serve/bearer-auth.js';
 import { registerToolsViaAdapters } from './serve/registration.js';
 import { createOnWriteRequest } from './serve/write-wiring.js';
-import { SKILLS_RUNTIME_SUPPORTED, serveProfileSkills } from './serve/skills-runtime.js';
+import { serveProfileSkills, skillPublicationBlocker } from './serve/skills-runtime.js';
 
 // Re-exports preserving the public API of this module. Other route files and
 // tests import these symbols from './serve.js'; they now live in the serve/*
@@ -430,8 +430,9 @@ export function registerServeRoute(app: Express, state: AppState): void {
       const registeredTools = toolDescriptionSuffix ? trackRegisteredTools(mcpServer) : undefined;
       // SEP-2640 skills (modern transport, authenticated profiles): keep the
       // tool handles so the v2 server below reuses these exact handlers.
+      // Same eligibility rule as the admin publish route.
       const skillsRuntimeTools =
-        authMode !== 'open' && SKILLS_RUNTIME_SUPPORTED
+        skillPublicationBlocker(authMode) === null
           ? (trackRegisteredTools(mcpServer) as unknown as Map<string, RegisteredTool>)
           : undefined;
 

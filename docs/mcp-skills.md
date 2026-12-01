@@ -62,13 +62,29 @@ answers 404 exactly like an unknown id.
 | `POST /api/profiles/:name/skills/:id/publish` | — | `{ skill }` (`draft \| disabled → published`) |
 | `POST /api/profiles/:name/skills/:id/disable` | — | `{ skill }` (`published → disabled`) |
 
-`runtime` is `{ wired: true, publicationEnabled: true }` in production
+`runtime` is `{ wired: true, publicationEnabled: true, publishable,
+unavailableReason }` in production
 (`registerProfileSkillsRoute(app, state, { publicationEnabled: true })` in
 `app.ts`). Registered without the option, the transitions answer 409
 `skill_publication_unavailable`. The UI must use it: while `wired` is `false`,
 never show a skill as « Publié » and never offer a publish button.
 
-Errors: `{ success: false, code, field?, message }` — 400 for invalid fields or
+**Publication eligibility** — one rule, `skillPublicationBlocker(authMode)` in
+`serve/skills-runtime.ts`, decides both whether the MCP endpoint serves skills
+and whether the admin API accepts a publication:
+
+- the profile is authenticated (`authMode` `token` — the default when unset —,
+  `oauth` or `external`; never `open`), and
+- the server runs Node ≥ 20 (the v2 SDK's floor).
+
+Otherwise `runtime.publishable` is `false` and `runtime.unavailableReason` is
+`profile_unauthenticated` or `node_unsupported`; `POST …/publish` answers 409
+`{ code: 'skill_publication_unavailable', reason }` and leaves the status
+unchanged. Creating and editing drafts stay possible, and `POST …/disable`
+stays allowed (to withdraw a skill published before the profile became open).
+This prevents a « Publié » state that the endpoint would not serve.
+
+Errors: `{ success: false, code, field?, reason?, message }` — 400 for invalid fields or
 import (`skill_invalid`, `skill_slug_invalid`, `skill_name_invalid`,
 `skill_description_invalid`, `skill_instructions_invalid`, `skill_too_long`,
 `skill_import_invalid`), 413 `skill_import_too_large`, 409 `skill_slug_taken`,
@@ -102,8 +118,9 @@ slug and status — never the skill text.
 `packages/cli/src/routes/serve/skills-runtime.ts`, called by `serve.ts` on the
 same endpoint (`/mcp/<profile>` or `/mcp/<tenant>/<profile>`):
 
-- every 2026-07-28 (modern) request of a non-`open` profile is served by the
-  v2 SDK handler (Node ≥ 20), after authentication, rate limiting, the
+- every 2026-07-28 (modern) request of a profile eligible for publication
+  (see « Publication eligibility »: non-`open`, Node ≥ 20) is served by the
+  v2 SDK handler, after authentication, rate limiting, the
   active-profile check and tool registration. 2025-era requests keep the
   legacy v1 path, where the extension is never announced;
 - the `io.modelcontextprotocol/skills` extension (no `directoryRead`) lists
@@ -170,7 +187,12 @@ API; since CALAME-17 the routes are registered with `publicationEnabled: true`
   replaced by `-`). Claude Code names a skill discovered through SEP-2640
   `<server>:<frontmatter name>`, and the served `name` is the slug. A notice
   says when the skill is not published (the command will not find it);
-- when `runtime.wired` and `publicationEnabled`: « Publier » on a draft or
+- when `runtime.unavailableReason` is set (open profile, Node < 20): an FR/EN
+  notice explains the reason, « Publier » is **not** offered, drafts remain
+  editable, a stored published skill is labelled « Non servi » (never
+  « Publié ») and can still be disabled; a 409 with a `reason` shows that
+  reason as the error;
+- when `runtime.wired`, `publicationEnabled` and `publishable`: « Publier » on a draft or
   disabled skill, « Désactiver » on a published one, the real « Brouillon » /
   « Publié » / « Désactivé » labels and a status notice. « Publier » stays
   disabled while the editor holds unsaved changes (the stored text is what is
@@ -218,6 +240,7 @@ run of 7 remain.
 | Level | What | Result |
 | --- | --- | --- |
 | SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20; the runtime suites are skipped on Node 18) |
+| Eligibility (fixtures) | API: open profile and `runtimeSupported: false` → 409 `skill_publication_unavailable` + `reason`, status unchanged, drafts editable; MCP: open profile never serves a stored published skill; shared-rule unit test (all Node versions); UI: reason shown, no « Publier », « Non servi » | pass |
 | Real client — Claude Code | recipe below | **not run**: the work was done without an interactive operator; the recipe needs normal confirmations in a live session |
 | Real client — VS Code Copilot / OpenCode | — | **not tried**: VS Code 1.147.0 (with built-in Copilot Chat) is installed, but the trial needs an interactive operator and a signed-in Copilot account, i.e. credentials, which are out of scope; OpenCode is not installed |
 | Documented compatibility only | Claude Code names a SEP-2640 skill `<server>:<frontmatter name>`; the invocation depends on the client supporting protocol 2026-07-28 and the skills extension | to be confirmed by the recipe |

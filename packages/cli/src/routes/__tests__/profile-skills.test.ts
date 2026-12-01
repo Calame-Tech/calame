@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 import fs from 'fs/promises';
@@ -13,6 +13,21 @@ import { createAdminSessionMiddleware, createSession } from '../../session.js';
 import { registerProfileSkillsRoute } from '../profile-skills.js';
 import { SKILL_LIMITS, getRetrouverDecisionTemplate } from '../../profile-skills.js';
 import { setupAdminAndGetCookie } from './helpers.js';
+
+// The app's publish route follows the MCP runtime rule (Node >= 20): pin it as
+// supported so this suite behaves the same on the Node 18 CI leg; the
+// unsupported case is tested explicitly with `runtimeSupported: false`.
+vi.mock('../serve/skills-runtime.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../serve/skills-runtime.js')>()),
+  SKILLS_RUNTIME_SUPPORTED: true,
+}));
+
+const RUNTIME_OK = {
+  wired: true,
+  publicationEnabled: true,
+  publishable: true,
+  unavailableReason: null,
+};
 
 // Fictitious data only.
 const SKILL_MD = `---
@@ -100,7 +115,7 @@ describe('profile skills admin API', () => {
         profileName: 'docs',
         publishedAt: null,
       });
-      expect(res.body.runtime).toEqual({ wired: true, publicationEnabled: true });
+      expect(res.body.runtime).toEqual(RUNTIME_OK);
     });
 
     it('creates a draft from an imported SKILL.md', async () => {
@@ -460,6 +475,87 @@ describe('profile skills admin API', () => {
       expect(rowsSnapshot()).toEqual(before);
     });
 
+    it('refuses publish on an open (unauthenticated) profile, keeps drafts editable, allows disable', async () => {
+      seed({ docs: { label: 'Docs' }, open: { label: 'Open', authMode: 'open' } });
+      const list = await request(app).get(base('open')).set('Cookie', cookie).expect(200);
+      expect(list.body.runtime).toEqual({
+        wired: true,
+        publicationEnabled: true,
+        publishable: false,
+        unavailableReason: 'profile_unauthenticated',
+      });
+
+      // Drafts remain creatable and editable.
+      const { body } = await create(MARKDOWN, 'open').expect(201);
+      const id = body.skill.id as string;
+      await request(app)
+        .patch(`${base('open')}/${id}`)
+        .set('Cookie', cookie)
+        .send({ name: 'Révisé' })
+        .expect(200);
+
+      const before = rowsSnapshot();
+      const res = await request(app)
+        .post(`${base('open')}/${id}/publish`)
+        .set('Cookie', cookie)
+        .expect(409);
+      expect(res.body).toMatchObject({
+        success: false,
+        code: 'skill_publication_unavailable',
+        reason: 'profile_unauthenticated',
+      });
+      expect(rowsSnapshot()).toEqual(before);
+      const reloaded = await request(app)
+        .get(`${base('open')}/${id}`)
+        .set('Cookie', cookie);
+      expect(reloaded.body.skill.status).toBe('draft');
+
+      // A skill published before the profile became open can still be withdrawn.
+      db.raw.prepare("UPDATE profile_skills SET status = 'published' WHERE id = ?").run(id);
+      const dis = await request(app)
+        .post(`${base('open')}/${id}/disable`)
+        .set('Cookie', cookie)
+        .expect(200);
+      expect(dis.body.skill.status).toBe('disabled');
+
+      // An authenticated profile (authMode unset = token) stays publishable.
+      const docs = await request(app).get(base()).set('Cookie', cookie).expect(200);
+      expect(docs.body.runtime).toEqual(RUNTIME_OK);
+    });
+
+    it('refuses publish when the MCP skills runtime is unsupported (Node < 20)', async () => {
+      const node18 = express();
+      node18.use(express.json());
+      node18.use('/api', createAdminSessionMiddleware(state.userManager!));
+      registerProfileSkillsRoute(node18, state, {
+        publicationEnabled: true,
+        runtimeSupported: false,
+      });
+
+      const list = await request(node18).get(base()).set('Cookie', cookie).expect(200);
+      expect(list.body.runtime).toMatchObject({
+        publishable: false,
+        unavailableReason: 'node_unsupported',
+      });
+      const created = await request(node18)
+        .post(base())
+        .set('Cookie', cookie)
+        .send(MARKDOWN)
+        .expect(201);
+      expect(created.body.skill.status).toBe('draft');
+      const before = rowsSnapshot();
+      const res = await request(node18)
+        .post(`${base()}/${created.body.skill.id}/publish`)
+        .set('Cookie', cookie)
+        .expect(409);
+      expect(res.body).toMatchObject({
+        success: false,
+        code: 'skill_publication_unavailable',
+        reason: 'node_unsupported',
+      });
+      expect(rowsSnapshot()).toEqual(before);
+    });
+
     it('publishes, disables and puts an edited published skill back to draft, persistently', async () => {
       const { body } = await create(MARKDOWN).expect(201);
       const id = body.skill.id as string;
@@ -482,7 +578,7 @@ describe('profile skills admin API', () => {
       const pub = await request(app).post(url('publish')).set('Cookie', cookie).expect(200);
       expect(pub.body.skill.status).toBe('published');
       expect(pub.body.skill.publishedAt).toEqual(expect.any(String));
-      expect(pub.body.runtime).toEqual({ wired: true, publicationEnabled: true });
+      expect(pub.body.runtime).toEqual(RUNTIME_OK);
       expect(await reload()).toMatchObject({ status: 'published' });
       const again = await request(app).post(url('publish')).set('Cookie', cookie).expect(409);
       expect(again.body.code).toBe('skill_transition_invalid');

@@ -247,9 +247,41 @@ describe('LocalFolderConnector.listDocuments — default filters, size cap, etag
     return { rootPath: root, ...overrides };
   }
 
-  it('exposes sane defaults (node_modules/.git excludes, 50 MB cap)', () => {
-    expect(DEFAULT_EXCLUDE_GLOBS).toEqual(['**/node_modules/**', '**/.git/**']);
+  it('exposes sane defaults (node_modules/.git/__pycache__ excludes, 50 MB cap)', () => {
+    expect(DEFAULT_EXCLUDE_GLOBS).toEqual([
+      '**/node_modules/**',
+      '**/.git/**',
+      '**/__pycache__/**',
+      '**/*.pyc',
+      '**/*.pyo',
+    ]);
     expect(DEFAULT_MAX_FILE_SIZE_BYTES).toBe(50 * 1024 * 1024);
+  });
+
+  it('ignores Python bytecode (__pycache__/, *.pyc, *.pyo) by default', async () => {
+    await mkdir(join(root, 'workflow', '__pycache__'), { recursive: true });
+    await writeFile(join(root, 'workflow', 'journal.py'), 'print(1)\n');
+    await writeFile(join(root, 'workflow', 'stray.pyc'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]));
+    await writeFile(join(root, 'workflow', 'stray.pyo'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]));
+    await writeFile(
+      join(root, 'workflow', '__pycache__', 'journal.cpython-314.pyc'),
+      Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]),
+    );
+    const c = new LocalFolderConnector();
+    const folders = await c.listFolders(config(), 'src-1');
+    const workflow = folders.find((f) => f.path === 'workflow');
+    expect(workflow).toBeDefined();
+    const sub = await c.listFolders(config(), 'src-1', workflow);
+    expect(sub.map((f) => f.path)).not.toContain('workflow/__pycache__');
+    const docs = await c.listDocuments(config(), 'src-1', workflow);
+    expect(docs.map((d) => d.path)).toEqual(['workflow/journal.py']);
+    // The escape hatch still lists them.
+    const all = await c.listDocuments(config({ disableDefaultExcludes: true }), 'src-1', workflow);
+    expect(all.map((d) => d.path).sort()).toEqual([
+      'workflow/journal.py',
+      'workflow/stray.pyc',
+      'workflow/stray.pyo',
+    ]);
   });
 
   it('prunes node_modules and .git subtrees by default (listFolders)', async () => {

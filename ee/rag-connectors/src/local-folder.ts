@@ -27,10 +27,20 @@ import { deterministicId, isDirExcluded, matchGlobs, safeResolveUnderRoot } from
 /**
  * Directories that are practically never worth indexing and can explode a
  * walk by several orders of magnitude (a single `node_modules` tree easily
- * holds 100k+ files). Always applied unless `disableDefaultExcludes` is set;
- * user-provided `excludeGlobs` are ADDED to (not substituted for) this list.
+ * holds 100k+ files), plus Python bytecode caches: `__pycache__/` and
+ * `*.pyc` / `*.pyo` files are binaries no parser can read, rewritten every
+ * time the script runs — listing them only produced an "unsupported" row
+ * and a changed etag on each run. Always applied unless
+ * `disableDefaultExcludes` is set; user-provided `excludeGlobs` are ADDED to
+ * (not substituted for) this list.
  */
-export const DEFAULT_EXCLUDE_GLOBS = ['**/node_modules/**', '**/.git/**'] as const;
+export const DEFAULT_EXCLUDE_GLOBS = [
+  '**/node_modules/**',
+  '**/.git/**',
+  '**/__pycache__/**',
+  '**/*.pyc',
+  '**/*.pyo',
+] as const;
 
 /**
  * Default per-file size cap, matching the browser upload cap (50 MB). Files

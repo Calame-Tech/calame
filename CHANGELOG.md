@@ -7,6 +7,54 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Vault heap exhaustion after ~14 days of uptime** (`JavaScript heap out of
+  memory`, heap ~3.9 GB, Node 26.7.0, ~16 900 polled syncs of a 73-file local
+  source). Investigation:
+  - The suspected cause — every poll tick re-ingesting the whole source — was
+    **not** the cause: the server log shows every tick riding the etag
+    fast-path (`skippedByEtag: 73`, "ingesting doc n/73" is only logged before
+    that check).
+  - No retention was found on the paths that run continuously, measured on
+    v0.8.8 and on this version with the heap read after a forced GC, in
+    throw-away temp directories: RAG polling of an unchanged source
+    (+0.29 MB over 550 syncs), MCP sessions abandoned without closing like
+    `mcp-remote` does (plateau over 6 000 sessions), and the full RAG runtime
+    with three polled sources plus `rag_search` / `rag_read_note` /
+    `rag_write_document` sessions (flat at ~140 MB over 12 623 syncs and
+    6 000 sessions). Sync queue, poll scheduler, watch manager, audit log,
+    rejection memory, embedding-client cache, parser worker listeners and
+    timeouts were reviewed: all bounded or released. No retention was
+    therefore "fixed"; the OOM is **not reproduced** on Node 22 (Node 26 was
+    not available to test) and the server is now instrumented to find it in
+    production (below). Memory regression tests guard the three paths above.
+- Local sources no longer list Python bytecode caches and compiled binaries:
+  `__pycache__/`, `*.pyc`, `*.pyo`, `*.class`, `*.o`, `*.obj`, `*.so`,
+  `*.dylib`, `*.dll`, `*.exe`, `*.lib`, `*.a`, `*.wasm` are excluded by
+  default (upper-case names too; `disableDefaultExcludes` restores them).
+  Rewritten on every run, they produced an "unsupported" row whose etag kept
+  changing, so the source looked modified at each tick. Not-yet-indexable user
+  content (images, archives, media) is still listed. A previously listed
+  bytecode file is removed from the index at the next sync.
+
+### Added
+
+- Incremental sync is now covered end to end by a test (real local connector,
+  pipeline and vector store): an unchanged resync embeds nothing and rewrites
+  no chunk or vector, a touched-but-identical file is confirmed by its content
+  hash, a modified file is the only one re-embedded, and a deleted file leaves
+  the index (size + mtime etag first, SHA-256 content hash as confirmation —
+  no behaviour change, no migration).
+- **Memory guard rails.** Every RAG sync logs the heap size at its start and
+  end (`debug`, visible with `CALAME_LOG_LEVEL=debug`), and warns at the end when it is above `CALAME_HEAP_WARN_MB`
+  (default: 75 % of V8's heap limit; `0` disables). The server also logs every
+  10 minutes (`info`, component `memory`) heapUsed / heapTotal / heap limit /
+  RSS / external memory and the MCP requests in flight and served
+  (`CALAME_MEMORY_LOG_INTERVAL_SECONDS`, default 600, `0` disables), with the
+  same warning threshold. `docs/memory-diagnostics.md` explains how to capture
+  a heap snapshot (`--heapsnapshot-near-heap-limit=1 --diagnostic-dir=…`).
+
 ## [0.8.8] - 2026-12-01
 
 ### Added

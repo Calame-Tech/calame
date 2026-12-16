@@ -27,6 +27,12 @@ When `heapUsed` crosses the warning threshold, a `warn` line follows it:
 | `CALAME_MEMORY_LOG_INTERVAL_SECONDS` | `600` | Report period; `0` disables the report. |
 | `CALAME_HEAP_WARN_MB` | 75 % of the V8 heap limit | Warning threshold in MB; `0` disables the warning. |
 
+Each RAG sync also logs the heap at its start and end at `debug` level
+(`[rag-sync] heap at sync start: … MB`, run with `CALAME_LOG_LEVEL=debug` to see
+them), and warns at the end of the sync when the heap is above the same
+`CALAME_HEAP_WARN_MB` threshold — so a growth can be tied to the syncs, or
+ruled out for them.
+
 A steadily rising `heapUsed` from one line to the next, across days, is a leak.
 A slowly rising `rss` with a flat `heapUsed` points to native memory instead
 (SQLite, ONNX runtime, buffers) — a heap snapshot will not show it.

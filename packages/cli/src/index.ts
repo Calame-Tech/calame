@@ -126,6 +126,7 @@ await initRagRuntime(
   {
     info: (msg: string) => logger.info(msg, { component: 'rag' }),
     warn: (msg: string) => logger.warn(msg, { component: 'rag' }),
+    debug: (msg: string) => logger.debug(msg, { component: 'rag' }),
   },
   { packaged: config.packaged, overridePath: config.localEmbeddingModelDir },
 );

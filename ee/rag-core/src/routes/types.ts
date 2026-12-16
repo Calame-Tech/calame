@@ -172,6 +172,8 @@ export interface RagRouteDeps {
   logger?: {
     info: (msg: string, meta?: Record<string, unknown>) => void;
     warn: (msg: string, meta?: Record<string, unknown>) => void;
+    /** Heap size at the start / end of every sync (see jobs/heap-guard.ts). */
+    debug?: (msg: string, meta?: Record<string, unknown>) => void;
   };
   /**
    * Optional per-phase timing hook for the sync worker's own phases (`walk`

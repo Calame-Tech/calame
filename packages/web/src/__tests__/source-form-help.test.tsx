@@ -38,7 +38,10 @@ function renderForm(props: Partial<React.ComponentProps<typeof SourceForm>> = {}
 const LOCAL_HELPS: Array<[string, RegExp]> = [
   ['Chemin absolu du dossier', /Le serveur doit pouvoir lire ce chemin/],
   ['Fichiers à inclure (motifs glob)', /Vide = tout inclure/],
-  ['Fichiers à exclure (motifs glob)', /exclusions par défaut \(node_modules, \.git\)/],
+  [
+    'Fichiers à exclure (motifs glob)',
+    /exclusions par défaut \(node_modules, \.git, __pycache__, binaires compilés/,
+  ],
   ['Inclure les fichiers cachés', /exclus par défaut/],
   ["Modèle d'analyse des documents (embeddings)", /Traitement 100 % local/],
   ['Intervalle de synchronisation auto', /La synchronisation manuelle reste toujours disponible/],

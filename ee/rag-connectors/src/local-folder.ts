@@ -25,22 +25,43 @@ import {
 import { deterministicId, isDirExcluded, matchGlobs, safeResolveUnderRoot } from './utils.js';
 
 /**
+ * Compiled / machine-code artefacts no parser can read: Python bytecode,
+ * JVM classes, object files, native libraries and executables, WebAssembly.
+ * They are build outputs (often rewritten on every run, like `*.pyc`), so
+ * listing them only produced an "unsupported" row whose etag changed again
+ * and again. User content that is merely not indexable yet (images, archives,
+ * media) is NOT in this list: it stays discovered and reported as such.
+ * Upper-case variants cover Windows names (`SETUP.EXE`).
+ */
+const KNOWN_BINARY_EXTENSIONS = [
+  'pyc',
+  'pyo',
+  'class',
+  'o',
+  'obj',
+  'so',
+  'dylib',
+  'dll',
+  'exe',
+  'lib',
+  'a',
+  'wasm',
+] as const;
+
+/**
  * Directories that are practically never worth indexing and can explode a
  * walk by several orders of magnitude (a single `node_modules` tree easily
- * holds 100k+ files), plus Python bytecode caches: `__pycache__/` and
- * `*.pyc` / `*.pyo` files are binaries no parser can read, rewritten every
- * time the script runs — listing them only produced an "unsupported" row
- * and a changed etag on each run. Always applied unless
- * `disableDefaultExcludes` is set; user-provided `excludeGlobs` are ADDED to
- * (not substituted for) this list.
+ * holds 100k+ files), Python bytecode caches (`__pycache__/`), and files with
+ * a {@link KNOWN_BINARY_EXTENSIONS known binary extension}. Always applied
+ * unless `disableDefaultExcludes` is set; user-provided `excludeGlobs` are
+ * ADDED to (not substituted for) this list.
  */
-export const DEFAULT_EXCLUDE_GLOBS = [
+export const DEFAULT_EXCLUDE_GLOBS: readonly string[] = [
   '**/node_modules/**',
   '**/.git/**',
   '**/__pycache__/**',
-  '**/*.pyc',
-  '**/*.pyo',
-] as const;
+  `**/*.{${[...KNOWN_BINARY_EXTENSIONS, ...KNOWN_BINARY_EXTENSIONS.map((e) => e.toUpperCase())].join(',')}}`,
+];
 
 /**
  * Default per-file size cap, matching the browser upload cap (50 MB). Files

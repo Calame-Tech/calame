@@ -165,7 +165,7 @@ const FR = {
       'Un motif par ligne, par exemple **/*.pdf pour tous les PDF. Vide = tout inclure.',
     globsExclude: 'Un motif par ligne, par exemple **/brouillons/** pour ignorer un dossier.',
     localGlobsExclude:
-      'Un motif par ligne, par exemple **/brouillons/**, ajouté aux exclusions par défaut (node_modules, .git).',
+      'Un motif par ligne, par exemple **/brouillons/**, ajouté aux exclusions par défaut (node_modules, .git, __pycache__, binaires compilés : .pyc, .so, .exe…).',
     includeHidden:
       'Fichiers et dossiers commençant par un point (.env, .cache…), exclus par défaut. Les ' +
       'fichiers de plus de 50 Mo sont toujours ignorés.',
@@ -308,7 +308,7 @@ const EN: typeof FR = {
     globsInclude: 'One pattern per line, e.g. **/*.pdf for all PDFs. Empty = include everything.',
     globsExclude: 'One pattern per line, e.g. **/drafts/** to skip a folder.',
     localGlobsExclude:
-      'One pattern per line, e.g. **/drafts/**, added to the default exclusions (node_modules, .git).',
+      'One pattern per line, e.g. **/drafts/**, added to the default exclusions (node_modules, .git, __pycache__, compiled binaries: .pyc, .so, .exe…).',
     includeHidden:
       'Files and folders starting with a dot (.env, .cache…), excluded by default. Files over ' +
       '50 MB are always skipped.',

@@ -21,6 +21,7 @@ import { UnsupportedMimeTypeError } from '../parsers/index.js';
 import { DocumentRejectedError, isOfficeTempFile } from '../pipeline/document-errors.js';
 import { fetchDocumentBytes, readDocTimeoutMs, withTimeout } from './sync-io.js';
 import { timePhase } from '../pipeline/phase-timings.js';
+import { logSyncHeap } from '../jobs/heap-guard.js';
 import {
   forgetRejection,
   recallRejection,
@@ -287,6 +288,17 @@ export async function runSyncJob(
   sourceId: string,
   jobId: string,
 ): Promise<void> {
+  // Heap guard: debug line at the start and end of every sync, warning at the
+  // end when the heap is above CALAME_HEAP_WARN_MB (default 75 % of the limit).
+  logSyncHeap(deps.logger, sourceId, jobId, 'start');
+  try {
+    await runSyncJobBody(deps, sourceId, jobId);
+  } finally {
+    logSyncHeap(deps.logger, sourceId, jobId, 'end');
+  }
+}
+
+async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: string): Promise<void> {
   try {
     const row = deps.db
       .prepare<[string], SourceRow>(`SELECT * FROM rag_sources WHERE id = ?`)

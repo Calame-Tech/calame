@@ -16,6 +16,7 @@ import { runMigrations } from './migration.js';
 import { loadConfig, validateConfig, isPackagedMode } from './config.js';
 import { createLogger } from './logger.js';
 import { gracefulShutdown } from './shutdown.js';
+import { startMemoryMonitor } from './memory-monitor.js';
 import { initRagRuntime } from './rag-runtime.js';
 import { initSsoRuntime } from './sso-runtime.js';
 
@@ -125,6 +126,7 @@ await initRagRuntime(
   {
     info: (msg: string) => logger.info(msg, { component: 'rag' }),
     warn: (msg: string) => logger.warn(msg, { component: 'rag' }),
+    debug: (msg: string) => logger.debug(msg, { component: 'rag' }),
   },
   { packaged: config.packaged, overridePath: config.localEmbeddingModelDir },
 );
@@ -182,6 +184,10 @@ if (config.tlsCert && config.tlsKey) {
 } else {
   server = http.createServer(app);
 }
+
+// Periodic heap / RSS / MCP activity report (info, every 10 min by default)
+// with a warning above CALAME_HEAP_WARN_MB — see memory-monitor.ts.
+startMemoryMonitor(logger);
 
 // Graceful shutdown
 const shutdown = () => gracefulShutdown(server, logger, appState);

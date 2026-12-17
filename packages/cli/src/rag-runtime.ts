@@ -61,7 +61,12 @@ export async function initRagRuntime(
   state: { ragRuntime?: RagRuntime; ragDisabledReason: string | null },
   db: CalameDatabase,
   aiSettingsManager: AiSettingsManager,
-  logger?: { info: (msg: string) => void; warn: (msg: string) => void },
+  logger?: {
+    info: (msg: string) => void;
+    warn: (msg: string) => void;
+    /** Optional: per-sync heap size lines (see ee/rag-core jobs/heap-guard.ts). */
+    debug?: (msg: string) => void;
+  },
   localModelConfig?: { packaged: boolean; overridePath?: string | null },
 ): Promise<void> {
   if (state.ragRuntime) return;

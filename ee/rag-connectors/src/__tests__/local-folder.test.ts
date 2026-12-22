@@ -247,9 +247,70 @@ describe('LocalFolderConnector.listDocuments — default filters, size cap, etag
     return { rootPath: root, ...overrides };
   }
 
-  it('exposes sane defaults (node_modules/.git excludes, 50 MB cap)', () => {
-    expect(DEFAULT_EXCLUDE_GLOBS).toEqual(['**/node_modules/**', '**/.git/**']);
+  it('exposes sane defaults (node_modules/.git/__pycache__ excludes, 50 MB cap)', () => {
+    expect(DEFAULT_EXCLUDE_GLOBS.slice(0, 3)).toEqual([
+      '**/node_modules/**',
+      '**/.git/**',
+      '**/__pycache__/**',
+    ]);
+    expect(DEFAULT_EXCLUDE_GLOBS).toHaveLength(4);
     expect(DEFAULT_MAX_FILE_SIZE_BYTES).toBe(50 * 1024 * 1024);
+  });
+
+  it('ignores compiled binaries by default but keeps not-yet-indexable user content', async () => {
+    for (const name of [
+      'lib.so',
+      'mod.dylib',
+      'App.class',
+      'x.o',
+      'SETUP.EXE',
+      'a.dll',
+      'm.wasm',
+    ]) {
+      await writeFile(join(root, name), Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+    }
+    for (const name of ['photo.png', 'archive.zip', 'notes.md', 'lib.so.md']) {
+      await writeFile(join(root, name), 'x');
+    }
+    const docs = await new LocalFolderConnector().listDocuments(config(), 'src-1');
+    expect(docs.map((d) => d.path).sort()).toEqual([
+      'archive.zip',
+      'lib.so.md',
+      'notes.md',
+      'photo.png',
+    ]);
+  });
+
+  it('ignores Python bytecode (__pycache__/, *.pyc, *.pyo) by default', async () => {
+    await mkdir(join(root, 'workflow', '__pycache__'), { recursive: true });
+    await writeFile(join(root, 'workflow', 'journal.py'), 'print(1)\n');
+    await writeFile(join(root, 'workflow', 'stray.pyc'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]));
+    await writeFile(join(root, 'workflow', 'stray.pyo'), Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]));
+    await writeFile(
+      join(root, 'workflow', '__pycache__', 'journal.cpython-314.pyc'),
+      Buffer.from([0xcb, 0x0d, 0x0d, 0x0a]),
+    );
+    const c = new LocalFolderConnector();
+    const folders = await c.listFolders(config(), 'src-1');
+    const workflow = folders.find((f) => f.path === 'workflow');
+    expect(workflow).toBeDefined();
+    const sub = await c.listFolders(config(), 'src-1', workflow);
+    expect(sub.map((f) => f.path)).not.toContain('workflow/__pycache__');
+    const docs = await c.listDocuments(config(), 'src-1', workflow);
+    expect(docs.map((d) => d.path)).toEqual(['workflow/journal.py']);
+    // Upper-case variants (Windows names) are ignored too.
+    await writeFile(join(root, 'workflow', 'LEGACY.PYC'), Buffer.from([0xcb]));
+    expect((await c.listDocuments(config(), 'src-1', workflow)).map((d) => d.path)).toEqual([
+      'workflow/journal.py',
+    ]);
+    await unlink(join(root, 'workflow', 'LEGACY.PYC'));
+    // The escape hatch still lists them.
+    const all = await c.listDocuments(config({ disableDefaultExcludes: true }), 'src-1', workflow);
+    expect(all.map((d) => d.path).sort()).toEqual([
+      'workflow/journal.py',
+      'workflow/stray.pyc',
+      'workflow/stray.pyo',
+    ]);
   });
 
   it('prunes node_modules and .git subtrees by default (listFolders)', async () => {

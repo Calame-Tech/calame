@@ -38,6 +38,7 @@ import { verifyBearerToken } from './serve/bearer-auth.js';
 import { registerToolsViaAdapters } from './serve/registration.js';
 import { createOnWriteRequest } from './serve/write-wiring.js';
 import { serveProfileSkills, skillPublicationBlocker } from './serve/skills-runtime.js';
+import { trackMcpRequest } from '../memory-monitor.js';
 
 // Re-exports preserving the public API of this module. Other route files and
 // tests import these symbols from './serve.js'; they now live in the serve/*
@@ -59,6 +60,7 @@ export function registerServeRoute(app: Express, state: AppState): void {
   // The wildcard pattern `/:firstSeg/:secondSeg?` matches both. Disambiguation
   // is handled by `resolveMcpRoute` — see its docstring for the policy.
   app.post('/mcp/:firstSeg/:secondSeg?', async (req: Request, res: Response) => {
+    trackMcpRequest(res);
     const firstSeg = req.params.firstSeg as string;
     const secondSeg = req.params.secondSeg as string | undefined;
 

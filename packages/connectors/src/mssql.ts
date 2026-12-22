@@ -298,7 +298,7 @@ function buildConfig(parts: ParsedDsnParts): sql.config {
   }
   const poolConfig = getPoolConfig();
 
-  // `encrypt` defaults to true (tedious 18 / mssql 11 default) so connections
+  // `encrypt` defaults to true (the tedious / mssql default) so connections
   // are secure unless the operator explicitly opts out in the DSN.
   return {
     server: parts.server,

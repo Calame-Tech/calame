@@ -16,7 +16,7 @@ import { getRetrouverDecisionTemplate } from './fixtures/retrouver-decision-skil
 import { setupAdminAndGetCookie } from './helpers.js';
 
 // The app's publish route follows the MCP runtime rule (Node >= 20): pin it as
-// supported so this suite behaves the same on the Node 18 CI leg; the
+// supported so this suite does not depend on the Node version running it; the
 // unsupported case is tested explicitly with `runtimeSupported: false`.
 vi.mock('../serve/skills-runtime.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../serve/skills-runtime.js')>()),

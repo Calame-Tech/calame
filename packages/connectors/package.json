@@ -24,8 +24,8 @@
     "@calame/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.27.1",
     "better-sqlite3": "^12.8.0",
-    "mssql": "^11.0.1",
-    "mysql2": "^3.11.0",
+    "mssql": "^12.8.9",
+    "mysql2": "^3.25.0",
     "pg": "^8.13.0",
     "zod": "^4.6.6"
   },

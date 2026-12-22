@@ -14,7 +14,7 @@ Pick one runtime:
 | Runtime | Requires |
 |---|---|
 | **Docker** *(recommended)* | Docker Desktop (Win/Mac) or Docker Engine + Compose (Linux) |
-| **Node.js (dev mode)** | Node ≥ 18, pnpm ≥ 9 (`corepack enable && corepack prepare pnpm@9.15.4 --activate`) |
+| **Node.js (dev mode)** | Node ≥ 22, pnpm ≥ 9 (`corepack enable && corepack prepare pnpm@9.15.4 --activate`) |
 
 You also need:
 - A database to expose (Postgres / MySQL / SQLite). For testing, you can use the bundled demo SQLite — see [§4.1](#41-create-a-test-sqlite-database).

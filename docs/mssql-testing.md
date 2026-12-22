@@ -87,8 +87,10 @@ pnpm exec vitest run packages/connectors/src/__tests__/mssql.integration.test.ts
 The suite (`packages/connectors/src/__tests__/mssql.integration.test.ts`)
 uses `describe.skipIf(!process.env.CALAME_TEST_MSSQL_DSN)`, so:
 
-- **`CALAME_TEST_MSSQL_DSN` unset** (the normal state in CI — no SQL Server
-  available there): the suite is reported as **skipped**, never failed.
+- **`CALAME_TEST_MSSQL_DSN` unset** (the normal state of a local `pnpm test`):
+  the suite is reported as **skipped**, never failed. The CI job
+  `lint-and-test` starts this same container and sets the variable, so the
+  suite runs for real there.
 - **`CALAME_TEST_MSSQL_DSN` set**: it introspects the seeded schema (dbo and
   non-dbo tables, single-column and composite primary keys), runs a
   parameterized `WHERE` query, checks that pagination beyond page 1 returns

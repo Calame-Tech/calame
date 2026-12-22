@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [18, 20]
+        node-version: [22, 24]
 
     steps:
       - uses: actions/checkout@v4
@@ -54,11 +54,19 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # Throwaway SQL Server 2022 (docker-compose.mssql-test.yml), seeded by the
+      # script, so the mssql/tedious integration suites run for real here.
+      - name: Start SQL Server test database
+        run: bash scripts/mssql-test-up.sh
+
       - name: Test with coverage
         run: pnpm test:coverage
+        env:
+          # Public test-only password of that local container, not a secret.
+          CALAME_TEST_MSSQL_DSN: 'Server=localhost,14330;Database=calame_test;User Id=sa;Password=CalameTest!2026x;TrustServerCertificate=true;Encrypt=true'
 
       - name: Upload coverage report
-        if: matrix.node-version == 20
+        if: matrix.node-version == 22
         uses: actions/upload-artifact@v4
         with:
           name: coverage
@@ -79,7 +87,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install dependencies

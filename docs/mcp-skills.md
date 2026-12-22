@@ -74,7 +74,7 @@ and whether the admin API accepts a publication:
 
 - the profile is authenticated (`authMode` `token` — the default when unset —,
   `oauth` or `external`; never `open`), and
-- the server runs Node ≥ 20 (the v2 SDK's floor).
+- the server runs Node ≥ 20 (the v2 SDK's floor; Calame itself requires Node ≥ 22).
 
 Otherwise `runtime.publishable` is `false` and `runtime.unavailableReason` is
 `profile_unauthenticated` or `node_unsupported`; `POST …/publish` answers 409
@@ -241,7 +241,7 @@ Items 1–5 and 7 are done (CALAME-17; real-client run of 7 on 2026-12-01);
 
 | Level | What | Result |
 | --- | --- | --- |
-| SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20; the runtime suites are skipped on Node 18) |
+| SDK tests (fixtures) | `serve-skills-e2e.test.ts`, `serve-skills-runtime.test.ts`, API and UI tests | pass (Node ≥ 20) |
 | Eligibility (fixtures) | API: open profile and `runtimeSupported: false` → 409 `skill_publication_unavailable` + `reason`, status unchanged, drafts editable; MCP: open profile never serves a stored published skill; shared-rule unit test (all Node versions); UI: reason shown, no « Publier », « Non servi » | pass |
 | Real client — Claude Code | recipe below, 2026-12-01, Claude Code 2.1.333 (interactive session, VS Code terminal), throwaway local instance of this branch on Node 22, token profile `test`, fictitious notes | **pass**: draft not served; after « Publier » the skill is listed and read with no restart; `/calame-test:retrouver-decision` is proposed under that exact name and runs, the answer follows the skill (profile's tools only, exact quotes, status, caveats); after « Désactiver » it is no longer served. A 2025-11-25 client gets no skills extension and keeps its tools. Limit: in non-interactive `claude -p`, the command is not found because the HTTP MCP server is still connecting when the prompt is parsed (Claude Code behaviour, not Calame) |
 | Real client — VS Code Copilot / OpenCode | — | **not tried**: no signed-in Copilot account on the test machine; OpenCode is not installed |

@@ -27,17 +27,17 @@
     "@modelcontextprotocol/sdk": "^1.27.1",
     "formidable": "^3.5.4",
     "gpt-tokenizer": "^2.9.0",
-    "mammoth": "^1.8.0",
+    "mammoth": "^1.12.3",
     "mdast-util-to-string": "^4.0.0",
     "nanoid": "^5.0.0",
     "node-html-parser": "^6.1.13",
-    "papaparse": "^5.4.1",
+    "papaparse": "^5.7.1",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
     "sqlite-vec": "^0.1.6",
     "turndown": "^7.2.0",
     "unified": "^11.0.5",
-    "unpdf": "^0.12.1",
+    "unpdf": "^1.9.1",
     "zod": "^4.6.6"
   },
   "peerDependencies": {
@@ -72,7 +72,7 @@
     "express": "^4.22.1",
     "react": "^18.3.0",
     "typescript": "~5.7.0",
-    "vitest": "^2.1.0"
+    "vitest": "^4.1.12"
   },
   "license": "BUSL-1.1"
 }

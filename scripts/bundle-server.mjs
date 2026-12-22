@@ -281,7 +281,7 @@ async function main() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node20',
+    target: 'node22',
     sourcemap: false,
     external: ESBUILD_EXTERNAL,
     define: {
@@ -310,7 +310,7 @@ async function main() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node20',
+    target: 'node22',
     sourcemap: false,
     external: ESBUILD_EXTERNAL,
     banner: {
@@ -321,7 +321,7 @@ async function main() {
 
   // 3b. Bundle mcp-remote's CLI proxy entry (`mcp-remote/dist/proxy.js`) —
   // the process Claude Desktop actually launches to bridge its stdio MCP
-  // transport to Calame's HTTP endpoint. Pure JS (express/open/undici/
+  // transport to Calame's HTTP endpoint. Pure JS (open/undici/
   // strict-url-sanitise — no native addons), so unlike ESBUILD_EXTERNAL
   // above this bundles cleanly standalone with no external/copy step.
   log("\nBundling mcp-remote's proxy entry with esbuild...");
@@ -333,12 +333,11 @@ async function main() {
     bundle: true,
     platform: 'node',
     format: 'esm',
-    target: 'node20',
+    target: 'node22',
     sourcemap: false,
-    // mcp-remote pulls in express (for its local OAuth callback listener),
-    // whose CJS dependency tree (body-parser, depd, ...) calls require() at
-    // runtime for lookups esbuild can't statically resolve into the ESM
-    // output. Same shim as the server.mjs bundle above.
+    // CJS code in mcp-remote's dependency tree calls require() at runtime for
+    // lookups esbuild can't statically resolve into the ESM output. Same shim
+    // as the server.mjs bundle above.
     banner: {
       js: "import { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);",
     },
@@ -427,7 +426,7 @@ async function main() {
     `# Calame server bundle
 
 Self-contained build of the Calame server. Requires nothing but a Node.js
-20+ runtime (portable or system-installed) — no pnpm, no monorepo checkout.
+22+ runtime (portable or system-installed) — no pnpm, no monorepo checkout.
 
 ## Run
 

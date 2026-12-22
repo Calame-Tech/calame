@@ -298,7 +298,7 @@ function buildConfig(parts: ParsedDsnParts): sql.config {
   }
   const poolConfig = getPoolConfig();
 
-  // `encrypt` defaults to true (tedious 18 / mssql 11 default) so connections
+  // `encrypt` defaults to true (the tedious / mssql default) so connections
   // are secure unless the operator explicitly opts out in the DSN.
   return {
     server: parts.server,
@@ -392,6 +392,31 @@ function tableKey(schema: string, table: string): string {
 }
 
 const SYSTEM_SCHEMA_LIST = SYSTEM_SCHEMAS.map((s) => `'${s}'`).join(', ');
+
+/** Longest delay a Node timer accepts; anything above fires immediately. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * Turn off the driver's own timer for one request.
+ *
+ * mssql 11 has no per-request timeout: it only reads the pool-wide
+ * `requestTimeout` (15s by default), which would cut short any longer
+ * `timeoutMs`. The underlying tedious request does accept an override, and
+ * `_setCurrentRequest` is where mssql hands it over, just before sending it.
+ * It is a private hook, so `bind` deliberately throws if it ever disappears
+ * rather than letting the timeout be ignored silently. mssql 12 offers
+ * `new sql.Request(parent, { requestTimeout: 0 })` for the same purpose.
+ */
+function disableDriverTimeout(request: sql.Request): void {
+  const hooked = request as unknown as {
+    _setCurrentRequest(driverRequest: { setTimeout(ms: number): void }): unknown;
+  };
+  const setCurrentRequest = hooked._setCurrentRequest.bind(request);
+  hooked._setCurrentRequest = (driverRequest) => {
+    driverRequest.setTimeout(0);
+    return setCurrentRequest(driverRequest);
+  };
+}
 
 export class MSSQLConnector implements DatabaseConnector {
   readonly name = 'mssql';
@@ -656,6 +681,12 @@ export class MSSQLConnector implements DatabaseConnector {
    *
    * The serve layer emits neutral positional placeholders as `@p1 … @pN`
    * (see `makeDialect('mssql').param`), so `params[i]` binds to `@p{i+1}`.
+   *
+   * `timeoutMs` bounds the whole execution. On expiry the request is cancelled
+   * (a TDS ATTENTION signal), and the driver only rejects once the server has
+   * acknowledged it, so the statement has stopped and the connection is clean
+   * by the time it is rolled back and returned to the pool. The driver's own
+   * timer is not used because it stops at the first response packet.
    */
   async query(dsn: string, sqlText: string, options?: QueryOptions): Promise<QueryResult> {
     const connOptions = options?.ssl ? { ssl: options.ssl } : undefined;
@@ -682,18 +713,27 @@ export class MSSQLConnector implements DatabaseConnector {
     }
 
     let began = true;
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
     try {
       const request = new sql.Request(transaction);
-      if (options?.timeoutMs && options.timeoutMs > 0) {
-        // tedious enforces the request timeout client-side.
-        (request as unknown as { timeout?: number }).timeout = Math.floor(options.timeoutMs);
-      }
       const params = options?.params ?? [];
       params.forEach((value, index) => {
         request.input(`p${index + 1}`, value ?? null);
       });
 
+      if (options?.timeoutMs && options.timeoutMs > 0) {
+        disableDriverTimeout(request);
+        timer = setTimeout(
+          () => {
+            timedOut = true;
+            request.cancel();
+          },
+          Math.min(options.timeoutMs, MAX_TIMER_MS),
+        );
+      }
       const result = await request.query<Record<string, unknown>>(sqlText);
+      clearTimeout(timer);
 
       // Always roll back — see the read-only note above.
       began = false;
@@ -701,15 +741,17 @@ export class MSSQLConnector implements DatabaseConnector {
 
       return { rows: result.recordset ? Array.from(result.recordset) : [] };
     } catch (error: unknown) {
+      clearTimeout(timer);
       if (began) {
         await transaction.rollback().catch(() => {});
       }
       // Translate driver timeout errors into the shared user-facing message.
       if (
-        error instanceof Error &&
-        (error.message.includes('Timeout: Request failed to complete') ||
-          error.message.includes('Request timeout') ||
-          (error as { code?: string }).code === 'ETIMEOUT')
+        timedOut ||
+        (error instanceof Error &&
+          (error.message.includes('Timeout: Request failed to complete') ||
+            error.message.includes('Request timeout') ||
+            (error as { code?: string }).code === 'ETIMEOUT'))
       ) {
         throw new Error(
           `Query timed out after ${options?.timeoutMs ?? 0}ms. ` +

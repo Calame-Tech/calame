@@ -6,7 +6,7 @@
  * These tests do NOT import `initRagRuntime` or touch SQLite — they exercise
  * the pure helpers directly and simulate the storage methods via mock DB doubles.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 import { normaliseFolderArg, resolveFolderId } from '../rag-runtime.js';
 import type { FolderResolverDb } from '../rag-runtime.js';
 
@@ -109,8 +109,8 @@ describe('resolveFolderId', () => {
  */
 async function listFoldersLogic(
   db: FolderResolverDb & {
-    allFolders: ReturnType<typeof vi.fn>;
-    childFolders: ReturnType<typeof vi.fn>;
+    allFolders: Mock<(...args: unknown[]) => unknown>;
+    childFolders: Mock<(...args: unknown[]) => unknown>;
   },
   sourceId: string,
   parent?: string,
@@ -191,9 +191,9 @@ describe('listFolders logic', () => {
 
 async function listDocumentsLogic(
   db: FolderResolverDb & {
-    allDocs: ReturnType<typeof vi.fn>;
-    rootDocs: ReturnType<typeof vi.fn>;
-    folderDocs: ReturnType<typeof vi.fn>;
+    allDocs: Mock<(...args: unknown[]) => unknown>;
+    rootDocs: Mock<(...args: unknown[]) => unknown>;
+    folderDocs: Mock<(...args: unknown[]) => unknown>;
   },
   sourceId: string,
   folder?: string,

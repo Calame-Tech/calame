@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Calame Tech inc. Licensed under the Business Source License 1.1.
 // See ee/LICENSE.BUSL at the root of the ee/ directory for terms.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { Readable } from 'node:stream';
 
 // ---------------------------------------------------------------------------
@@ -18,14 +18,14 @@ import { Readable } from 'node:stream';
 // ---------------------------------------------------------------------------
 
 interface MockedNotionApi {
-  users: { me: ReturnType<typeof vi.fn> };
+  users: { me: Mock<(...args: unknown[]) => unknown> };
   databases: {
-    retrieve: ReturnType<typeof vi.fn>;
-    query: ReturnType<typeof vi.fn>;
+    retrieve: Mock<(...args: unknown[]) => unknown>;
+    query: Mock<(...args: unknown[]) => unknown>;
   };
-  pages: { retrieve: ReturnType<typeof vi.fn> };
-  blocks: { children: { list: ReturnType<typeof vi.fn> } };
-  search: ReturnType<typeof vi.fn>;
+  pages: { retrieve: Mock<(...args: unknown[]) => unknown> };
+  blocks: { children: { list: Mock<(...args: unknown[]) => unknown> } };
+  search: Mock<(...args: unknown[]) => unknown>;
 }
 
 let mockedNotion: MockedNotionApi;

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Calame Tech inc. Licensed under the Business Source License 1.1.
 // See ee/LICENSE.BUSL at the root of the ee/ directory for terms.
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, type Mock } from 'vitest';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqlite3Database } from 'better-sqlite3';
 
@@ -17,7 +17,7 @@ function makeDb(): BetterSqlite3Database {
 }
 
 function makeVectorStore(): VectorStore & {
-  deleteByDocument: ReturnType<typeof vi.fn>;
+  deleteByDocument: Mock<VectorStore['deleteByDocument']>;
 } {
   return {
     upsert: vi.fn(),

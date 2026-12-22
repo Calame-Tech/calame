@@ -70,10 +70,12 @@ const mcpConnectMock = vi.fn().mockResolvedValue(undefined);
 const mcpCloseMock = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
-  McpServer: vi.fn().mockImplementation(() => ({
-    connect: mcpConnectMock,
-    close: mcpCloseMock,
-  })),
+  McpServer: vi.fn().mockImplementation(function () {
+    return {
+      connect: mcpConnectMock,
+      close: mcpCloseMock,
+    };
+  }),
 }));
 
 // handleRequest must actually send an HTTP response so supertest's request resolves.
@@ -95,9 +97,11 @@ const handleRequestMock = vi
     },
   );
 vi.mock('@modelcontextprotocol/sdk/server/streamableHttp.js', () => ({
-  StreamableHTTPServerTransport: vi.fn().mockImplementation(() => ({
-    handleRequest: handleRequestMock,
-  })),
+  StreamableHTTPServerTransport: vi.fn().mockImplementation(function () {
+    return {
+      handleRequest: handleRequestMock,
+    };
+  }),
 }));
 
 vi.mock('../configurations.js', () => ({

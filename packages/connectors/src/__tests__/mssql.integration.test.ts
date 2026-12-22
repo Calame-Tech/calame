@@ -1,12 +1,12 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
 import type { DatabaseConnector } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Real-database integration suite for the MSSQL connector.
 //
 // This suite is SKIPPED (not failed) whenever CALAME_TEST_MSSQL_DSN is
-// unset, which is the normal state in CI — no SQL Server instance is
-// available there. To run it locally:
+// unset, which is the normal state of a local `pnpm test`. The CI job
+// `lint-and-test` starts a SQL Server container and sets it. To run it locally:
 //
 //   scripts/mssql-test-up.sh
 //   export CALAME_TEST_MSSQL_DSN='...'   (printed by the script above)
@@ -322,6 +322,98 @@ describe.skipIf(!dsn || !connector)('MSSQLConnector (integration)', () => {
         expect(row.region).toBe('Île-de-France');
       }
     });
+  });
+
+  // ---------------------------------------------------------------------------
+  // timeoutMs — the deadline must cancel the statement on the server, not just
+  // reject the promise. The pool is capped at ONE connection so that a slot
+  // that is leaked, or still busy running the old batch, blocks the next query.
+  // ---------------------------------------------------------------------------
+  describe('query() timeoutMs', () => {
+    let single: DatabaseConnector;
+
+    beforeEach(() => {
+      vi.stubEnv('CALAME_DB_POOL_SIZE', '1');
+      single = freshConnector();
+    });
+
+    afterEach(async () => {
+      vi.unstubAllEnvs();
+      await single.disconnect();
+    });
+
+    async function sessionId(): Promise<number> {
+      const result = await single.query(db, 'SELECT @@SPID AS spid');
+      return Number(result.rows[0]!.spid);
+    }
+
+    /** Number of batches the server is running for a session, seen from another connection. */
+    async function runningOnServer(spid: number): Promise<number> {
+      const result = await client.query(
+        db,
+        'SELECT COUNT(*) AS n FROM sys.dm_exec_requests WHERE session_id = @p1',
+        { params: [spid] },
+      );
+      return Number(result.rows[0]!.n);
+    }
+
+    it('cancels the statement server-side and hands the connection back to the pool', async () => {
+      const spid = await sessionId();
+
+      const start = Date.now();
+      const outcome = single
+        .query(db, "WAITFOR DELAY '00:00:05'; SELECT 1 AS one", { timeoutMs: 1000 })
+        .then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+
+      // Control: the server really is running the batch before the deadline.
+      await vi.waitFor(async () => expect(await runningOnServer(spid)).toBe(1), {
+        timeout: 900,
+        interval: 50,
+      });
+
+      const error = await outcome;
+      const elapsed = Date.now() - start;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toMatch(/Query timed out after 1000ms/);
+      expect(elapsed).toBeGreaterThanOrEqual(950);
+      expect(elapsed).toBeLessThan(3000);
+
+      // The same session no longer runs anything, well before the 5s are up.
+      expect(await runningOnServer(spid)).toBe(0);
+
+      // Same session id: the one connection was reused, not killed and replaced.
+      expect(await sessionId()).toBe(spid);
+      expect(Date.now() - start).toBeLessThan(4000);
+      expect(single.getPoolStats?.()).toMatchObject({ active: 0, total: 1 });
+    }, 15_000);
+
+    it('still applies once the server has started sending rows', async () => {
+      const spid = await sessionId();
+
+      const start = Date.now();
+      await expect(
+        single.query(
+          db,
+          "SELECT REPLICATE(CAST('x' AS VARCHAR(MAX)), 100000) AS filler; WAITFOR DELAY '00:00:05'",
+          { timeoutMs: 1000 },
+        ),
+      ).rejects.toThrow(/Query timed out after 1000ms/);
+      expect(Date.now() - start).toBeLessThan(3000);
+
+      expect(await runningOnServer(spid)).toBe(0);
+      expect(await sessionId()).toBe(spid);
+    }, 15_000);
+
+    it('leaves queries that finish in time, or set no timeout, untouched', async () => {
+      const sqlText = "WAITFOR DELAY '00:00:01'; SELECT 1 AS one";
+      const inTime = await single.query(db, sqlText, { timeoutMs: 4000 });
+      expect(inTime.rows).toEqual([{ one: 1 }]);
+      const noTimeout = await single.query(db, sqlText);
+      expect(noTimeout.rows).toEqual([{ one: 1 }]);
+    }, 15_000);
   });
 
   // ---------------------------------------------------------------------------

@@ -9,6 +9,10 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ### Fixed
 
+- SQL Server connector: `timeoutMs` (`CALAME_QUERY_TIMEOUT_MS`) is now enforced.
+  It was ignored, so queries ran until they finished or hit the driver's 15 s
+  default. On expiry the statement is cancelled on the server, a "Query timed
+  out" error is returned and the connection goes back to the pool.
 - **Vault heap exhaustion after ~14 days of uptime** (`JavaScript heap out of
   memory`, heap ~3.9 GB, Node 26.7.0, ~16 900 polled syncs of a 73-file local
   source). Investigation:
@@ -54,6 +58,22 @@ root `package.json` version flows to the Docker image and `create-calame`).
   (`CALAME_MEMORY_LOG_INTERVAL_SECONDS`, default 600, `0` disables), with the
   same warning threshold. `docs/memory-diagnostics.md` explains how to capture
   a heap snapshot (`--heapsnapshot-near-heap-limit=1 --diagnostic-dir=…`).
+
+### Changed
+
+- **Node.js 22 or later is now required** (root and `create-calame` `engines`,
+  CI matrix 22/24, `node:22-slim` Docker image). Node 18 and 20 are no longer
+  supported.
+
+### Security
+
+- Fixed the high-severity advisories reported by `pnpm audit --prod`:
+  `mssql` 12 with `tedious` ≥ 20.4.1, `unpdf` 1.9 (removes the `canvas` →
+  `node-pre-gyp` → `tar` chain), `mysql2` ≥ 3.25.0, `mammoth` ≥ 1.12.3,
+  `papaparse` ≥ 5.7.1 and `mcp-remote` 0.19.
+- Fixed the 5 critical and 20 high advisories left in development dependencies:
+  Vitest 4, jsdom 27, Vite ≥ 6.4.6, PostCSS ≥ 8.5.18 and refreshed transitive
+  packages. See `docs/dev-dependency-audit.md`.
 
 ## [0.8.8] - 2026-12-01
 

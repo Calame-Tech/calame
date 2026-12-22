@@ -5,8 +5,8 @@ import type { DatabaseConnector } from '../types.js';
 // Real-database integration suite for the MSSQL connector.
 //
 // This suite is SKIPPED (not failed) whenever CALAME_TEST_MSSQL_DSN is
-// unset, which is the normal state in CI — no SQL Server instance is
-// available there. To run it locally:
+// unset, which is the normal state of a local `pnpm test`. The CI job
+// `lint-and-test` starts a SQL Server container and sets it. To run it locally:
 //
 //   scripts/mssql-test-up.sh
 //   export CALAME_TEST_MSSQL_DSN='...'   (printed by the script above)

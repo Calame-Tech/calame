@@ -67,8 +67,8 @@ describe('skill publication eligibility (shared by the admin API and the MCP end
   });
 });
 
-// The v2 SDK requires Node >= 20 (CI also runs Node 18, where the runtime is
-// inert); the v2 client is therefore imported lazily, inside the suite.
+// The v2 SDK requires Node >= 20 (below that the runtime is inert); the v2
+// client is therefore imported lazily, inside the suite.
 describe.skipIf(!SKILLS_RUNTIME_SUPPORTED)('SEP-2640 skills runtime', () => {
   let dir: string;
   let db: CalameDatabase;

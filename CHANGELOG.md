@@ -7,6 +7,19 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ## [Unreleased]
 
+### Changed
+
+- **Node.js 22 or later is now required** (root and `create-calame` `engines`,
+  CI matrix 22/24, `node:22-slim` Docker image). Node 18 and 20 are no longer
+  supported.
+
+### Security
+
+- Fixed the high-severity advisories reported by `pnpm audit --prod`:
+  `mssql` 12 with `tedious` ≥ 20.4.1, `unpdf` 1.9 (removes the `canvas` →
+  `node-pre-gyp` → `tar` chain), `mysql2` ≥ 3.25.0, `mammoth` ≥ 1.12.3,
+  `papaparse` ≥ 5.7.1 and `mcp-remote` 0.19.
+
 ## [0.8.8] - 2026-12-01
 
 ### Added

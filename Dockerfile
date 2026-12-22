@@ -3,9 +3,9 @@
 # vec0.so. On musl it fails to relocate (__memcpy_chk / __fread_chk not found),
 # SQLite retries the path with an extra `.so`, and RAG is disabled at boot with
 # a misleading "vec0.so.so: No such file or directory".
-FROM node:20-slim AS builder
+FROM node:22-slim AS builder
 
-# node-gyp fallbacks (ssh2, canvas) need a toolchain when no prebuild matches.
+# node-gyp fallbacks (ssh2) need a toolchain when no prebuild matches.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
@@ -28,10 +28,10 @@ RUN pnpm build
 
 # ---- Stage 2: Runtime ----
 # Must stay glibc for the same sqlite-vec reason as the builder stage.
-FROM node:20-slim
+FROM node:22-slim
 
 # wget backs both the Dockerfile HEALTHCHECK and the docker-compose healthcheck;
-# node:20-slim does not ship it.
+# node:22-slim does not ship it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends wget \
   && rm -rf /var/lib/apt/lists/*

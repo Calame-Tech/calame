@@ -61,6 +61,10 @@ failures and exactly 2 foreign answers, in the same two tests:
 Without decoys, the same 5 runs before the fix gave 2, 0, 2, 0, 0 failures. With
 them, the failures showed `got 418 "I'm a Teapot"`: the decoys' own answer.
 
+The bare servers hit a decoy about 10 % of the time, not 5 %, because each request
+also uses one port for its client socket: successive `listen(0)` calls advance by
+2 (measured), and every decoy sits on an even port.
+
 A first attempt with 3000 decoys created through `listen(0)` was discarded. No
 decoy was ever hit, most likely because sequential allocation leaves consecutive
 ports behind the kernel's cursor. The decoys must be spread over the range.

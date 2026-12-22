@@ -5,11 +5,13 @@ const mockQuery = vi.fn();
 const mockEnd = vi.fn();
 
 vi.mock('pg', () => ({
-  Client: vi.fn().mockImplementation(() => ({
-    connect: mockConnect,
-    query: mockQuery,
-    end: mockEnd,
-  })),
+  Client: vi.fn().mockImplementation(function () {
+    return {
+      connect: mockConnect,
+      query: mockQuery,
+      end: mockEnd,
+    };
+  }),
 }));
 
 import { PostgreSQLConnector } from '../postgresql.js';

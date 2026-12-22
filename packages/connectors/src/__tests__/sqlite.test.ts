@@ -9,10 +9,12 @@ const { MockDatabase, mockPrepare, mockClose } = vi.hoisted(() => {
   const mockClose = vi.fn();
   const mockPrepare = vi.fn();
 
-  const MockDatabase = vi.fn().mockImplementation(() => ({
-    prepare: mockPrepare,
-    close: mockClose,
-  }));
+  const MockDatabase = vi.fn().mockImplementation(function () {
+    return {
+      prepare: mockPrepare,
+      close: mockClose,
+    };
+  });
 
   return { MockDatabase, mockPrepare, mockClose };
 });
@@ -89,7 +91,7 @@ describe('SQLiteConnector', () => {
     });
 
     it('throws when the database constructor throws (file not found)', async () => {
-      MockDatabase.mockImplementationOnce(() => {
+      MockDatabase.mockImplementationOnce(function () {
         throw new Error('ENOENT: no such file or directory');
       });
 
@@ -234,7 +236,7 @@ describe('SQLiteConnector', () => {
     });
 
     it('rethrows when the database constructor fails (file not found)', async () => {
-      MockDatabase.mockImplementationOnce(() => {
+      MockDatabase.mockImplementationOnce(function () {
         throw new Error('SQLITE_CANTOPEN: unable to open database file');
       });
 

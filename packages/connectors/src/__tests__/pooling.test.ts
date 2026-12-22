@@ -10,16 +10,20 @@ const pgMockPoolConnect = vi.fn().mockResolvedValue({
 const pgMockPoolEnd = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('pg', () => ({
-  Client: vi.fn().mockImplementation(() => ({
-    connect: vi.fn().mockResolvedValue(undefined),
-    query: vi.fn().mockResolvedValue({ rows: [] }),
-    end: vi.fn().mockResolvedValue(undefined),
-  })),
-  Pool: vi.fn().mockImplementation(() => ({
-    connect: pgMockPoolConnect,
-    end: pgMockPoolEnd,
-    on: vi.fn(),
-  })),
+  Client: vi.fn().mockImplementation(function () {
+    return {
+      connect: vi.fn().mockResolvedValue(undefined),
+      query: vi.fn().mockResolvedValue({ rows: [] }),
+      end: vi.fn().mockResolvedValue(undefined),
+    };
+  }),
+  Pool: vi.fn().mockImplementation(function () {
+    return {
+      connect: pgMockPoolConnect,
+      end: pgMockPoolEnd,
+      on: vi.fn(),
+    };
+  }),
 }));
 
 import { PostgreSQLConnector } from '../postgresql.js';

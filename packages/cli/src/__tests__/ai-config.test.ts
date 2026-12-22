@@ -112,28 +112,30 @@ function makeStmt(type: 'list' | 'get' | 'insert' | 'update' | 'delete') {
 }
 
 vi.mock('better-sqlite3', () => {
-  const Database = vi.fn(() => ({
-    pragma: vi.fn(),
-    exec: vi.fn(),
-    prepare: vi.fn((sql: string) => {
-      if (sql.includes('INSERT INTO ai_settings')) return makeStmt('insert');
-      if (sql.includes('UPDATE ai_settings')) return makeStmt('update');
-      if (sql.includes('DELETE FROM ai_settings')) return makeStmt('delete');
-      if (sql.includes('WHERE name = ?')) {
+  const Database = vi.fn(function () {
+    return {
+      pragma: vi.fn(),
+      exec: vi.fn(),
+      prepare: vi.fn((sql: string) => {
+        if (sql.includes('INSERT INTO ai_settings')) return makeStmt('insert');
+        if (sql.includes('UPDATE ai_settings')) return makeStmt('update');
+        if (sql.includes('DELETE FROM ai_settings')) return makeStmt('delete');
+        if (sql.includes('WHERE name = ?')) {
+          return {
+            get: vi.fn((name: string) => store.get(name)),
+            run: vi.fn(),
+          };
+        }
+        // SELECT * FROM ai_settings (list)
         return {
-          get: vi.fn((name: string) => store.get(name)),
+          all: vi.fn(() => Array.from(store.values())),
+          get: vi.fn(),
           run: vi.fn(),
         };
-      }
-      // SELECT * FROM ai_settings (list)
-      return {
-        all: vi.fn(() => Array.from(store.values())),
-        get: vi.fn(),
-        run: vi.fn(),
-      };
-    }),
-    close: vi.fn(),
-  }));
+      }),
+      close: vi.fn(),
+    };
+  });
   return { default: Database };
 });
 

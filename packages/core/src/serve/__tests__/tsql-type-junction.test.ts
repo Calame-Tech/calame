@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { registerDynamicTools } from '../dynamic-tools.js';
 import { computeDistinctValues } from '../distinct-values.js';
 import { pgTypeToZod, isNumericType, isTextType, friendlyTypeLabel } from '../tool-context.js';
@@ -153,7 +153,7 @@ describe('T-SQL type names are classified, not dropped', () => {
 // ---------------------------------------------------------------------------
 
 describe('MCP tools filter on T-SQL-typed columns', () => {
-  let executeQuery: ReturnType<typeof vi.fn>;
+  let executeQuery: Mock<Parameters<typeof registerDynamicTools>[0]['executeQuery']>;
 
   function register(databaseType: 'mssql' | 'postgresql' = 'mssql') {
     const server = createMockServer();
@@ -283,7 +283,7 @@ describe('MCP tools filter on T-SQL-typed columns', () => {
 // ---------------------------------------------------------------------------
 
 describe('filters on non-filterable columns are rejected, never ignored', () => {
-  let executeQuery: ReturnType<typeof vi.fn>;
+  let executeQuery: Mock<Parameters<typeof registerDynamicTools>[0]['executeQuery']>;
 
   beforeEach(() => {
     executeQuery = vi.fn().mockResolvedValue({ rows: [], fields: [] });

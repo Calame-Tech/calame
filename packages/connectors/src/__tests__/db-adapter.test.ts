@@ -25,35 +25,43 @@ const { mockPostgresTestConnection, mockPostgresIntrospect, mockPostgresSample }
 );
 
 vi.mock('../postgresql.js', () => ({
-  PostgreSQLConnector: vi.fn().mockImplementation(() => ({
-    testConnection: mockPostgresTestConnection,
-    introspect: mockPostgresIntrospect,
-    sampleColumnValues: mockPostgresSample,
-  })),
+  PostgreSQLConnector: vi.fn().mockImplementation(function () {
+    return {
+      testConnection: mockPostgresTestConnection,
+      introspect: mockPostgresIntrospect,
+      sampleColumnValues: mockPostgresSample,
+    };
+  }),
 }));
 
 vi.mock('../mysql.js', () => ({
-  MySQLConnector: vi.fn().mockImplementation(() => ({
-    testConnection: vi.fn(),
-    introspect: vi.fn(),
-    sampleColumnValues: vi.fn(),
-  })),
+  MySQLConnector: vi.fn().mockImplementation(function () {
+    return {
+      testConnection: vi.fn(),
+      introspect: vi.fn(),
+      sampleColumnValues: vi.fn(),
+    };
+  }),
 }));
 
 vi.mock('../sqlite.js', () => ({
-  SQLiteConnector: vi.fn().mockImplementation(() => ({
-    testConnection: vi.fn(),
-    introspect: vi.fn(),
-    sampleColumnValues: vi.fn(),
-  })),
+  SQLiteConnector: vi.fn().mockImplementation(function () {
+    return {
+      testConnection: vi.fn(),
+      introspect: vi.fn(),
+      sampleColumnValues: vi.fn(),
+    };
+  }),
 }));
 
 vi.mock('../mssql.js', () => ({
-  MSSQLConnector: vi.fn().mockImplementation(() => ({
-    testConnection: vi.fn(),
-    introspect: vi.fn(),
-    sampleColumnValues: vi.fn(),
-  })),
+  MSSQLConnector: vi.fn().mockImplementation(function () {
+    return {
+      testConnection: vi.fn(),
+      introspect: vi.fn(),
+      sampleColumnValues: vi.fn(),
+    };
+  }),
 }));
 
 // ---------------------------------------------------------------------------

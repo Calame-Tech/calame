@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Calame Tech inc. Licensed under the Business Source License 1.1.
 // See ee/LICENSE.BUSL at the root of the ee/ directory for terms.
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import Database from 'better-sqlite3';
 import type { Database as BetterSqlite3Database } from 'better-sqlite3';
 import type { Express, Request, Response } from 'express';
@@ -1460,7 +1460,7 @@ describe('registerRagSourcesRoutes — Phase B tenant isolation', () => {
 describe('POST /api/rag/sources/test-config', () => {
   let db: BetterSqlite3Database;
   let captured: CapturedApp;
-  let testConnection: ReturnType<typeof vi.fn>;
+  let testConnection: Mock<() => Promise<void>>;
 
   beforeEach(() => {
     db = makeDb();

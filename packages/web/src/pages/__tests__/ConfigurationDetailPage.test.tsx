@@ -66,7 +66,10 @@ vi.mock('@calame-ee/rag-core/web', async () => {
 
 const configurations: Configuration[] = [{ name: 'sales', label: 'Sales' }];
 
-function renderPage(setView = vi.fn(), handleConfigurationSave = vi.fn(async () => true)) {
+function renderPage(
+  setView = vi.fn(),
+  handleConfigurationSave = vi.fn(async (_config: Configuration) => true),
+) {
   render(
     <ConfigurationDetailPage
       view={{ page: 'config-detail', configName: 'sales' }}

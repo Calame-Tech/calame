@@ -146,6 +146,8 @@ function field(id: string): HTMLInputElement | HTMLTextAreaElement {
   return document.getElementById(id) as HTMLInputElement | HTMLTextAreaElement;
 }
 
+// jsdom has no Tailwind CSS: the slug and the status badge are inline spans there,
+// so the accessible name has no space between them.
 async function click(name: string) {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name }));
@@ -255,7 +257,7 @@ describe('SkillsSection', () => {
     const backend = installSkillsBackend([sample()]);
     const { unmount } = render(<SkillsSection profileName="docs" />);
     await flushEffects();
-    await click('Ma procédure /ma-procedure Draft');
+    await click('Ma procédure /ma-procedureDraft');
     fireEvent.change(field('skill-name-input'), { target: { value: 'Nouveau nom' } });
     fireEvent.change(field('skill-slug-input'), { target: { value: 'nouveau-slug' } });
     fireEvent.change(field('skill-description-input'), { target: { value: 'Nouvelle desc' } });
@@ -276,7 +278,7 @@ describe('SkillsSection', () => {
     unmount();
     render(<SkillsSection profileName="docs" />);
     await flushEffects();
-    await click('Nouveau nom /nouveau-slug Draft');
+    await click('Nouveau nom /nouveau-slugDraft');
     expect(field('skill-name-input').value).toBe('Nouveau nom');
     expect(field('skill-slug-input').value).toBe('nouveau-slug');
     expect(field('skill-description-input').value).toBe('Nouvelle desc');
@@ -288,7 +290,7 @@ describe('SkillsSection', () => {
     const backend = installSkillsBackend([sample()]);
     render(<SkillsSection profileName="docs" />);
     await flushEffects();
-    await click('Ma procédure /ma-procedure Draft');
+    await click('Ma procédure /ma-procedureDraft');
     fireEvent.change(field('skill-slug-input'), { target: { value: 'Pas Valide' } });
     backend.failNext(400, { success: false, code: 'skill_slug_invalid', field: 'slug' });
     await click(s.editor.saveDraft);
@@ -371,7 +373,7 @@ describe('SkillsSection', () => {
       ]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       await click(s.preview.show);
 
       const preview = screen.getByTestId('skill-preview');
@@ -393,7 +395,7 @@ describe('SkillsSection', () => {
       );
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
 
       const warning = screen.getByTestId('skill-missing-tools');
       expect(within(warning).getByText('rag_get_document')).toBeTruthy();
@@ -417,7 +419,7 @@ describe('SkillsSection', () => {
       installSkillsBackend([sample({ status: 'published' })]);
       render(<SkillsSection profileName="Team Docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Published');
+      await click('Ma procédure /ma-procedurePublished');
 
       const example = screen.getByTestId('skill-example-command');
       expect(within(example).getByText(s.example.title)).toBeTruthy();
@@ -432,7 +434,7 @@ describe('SkillsSection', () => {
       installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       const example = screen.getByTestId('skill-example-command');
       expect(example.querySelector('pre')?.textContent).toBe('/calame-docs:ma-procedure');
       expect(within(example).getByText(s.example.notServed)).toBeTruthy();
@@ -445,7 +447,7 @@ describe('SkillsSection', () => {
       installSkillsBackend([sample()], undefined, NOT_WIRED);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       expect(screen.getByTestId('skill-editor-status').textContent).toBe(s.editor.draftNotice);
       expect(screen.queryByText(s.status.published)).toBeNull();
       expect(screen.queryByRole('button', { name: /publish|disable/i })).toBeNull();
@@ -456,7 +458,7 @@ describe('SkillsSection', () => {
       installSkillsBackend([sample({ status: 'published' })], undefined, NOT_WIRED);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click(`Ma procédure /ma-procedure ${fr.mcpDetail.skills.status.draft}`);
+      await click(`Ma procédure /ma-procedure${fr.mcpDetail.skills.status.draft}`);
       expect(screen.queryByText(fr.mcpDetail.skills.status.published)).toBeNull();
       expect(screen.queryByRole('button', { name: /publi|désactiv/i })).toBeNull();
       expect(screen.queryByRole('button', { name: /publi|désactiv/i })).toBeNull();
@@ -468,7 +470,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample()]);
       const { unmount } = render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       expect(screen.queryByRole('button', { name: s.actions.disable })).toBeNull();
       await click(s.actions.publish);
 
@@ -492,7 +494,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample({ status: 'published' })]);
       const { unmount } = render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Published');
+      await click('Ma procédure /ma-procedurePublished');
       await click(s.actions.disable);
 
       expect(backend.calls.some((c) => c.method === 'POST' && c.url.endsWith('/disable'))).toBe(
@@ -512,7 +514,7 @@ describe('SkillsSection', () => {
       installSkillsBackend([sample({ status: 'published' })]);
       const { unmount } = render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Published');
+      await click('Ma procédure /ma-procedurePublished');
       fireEvent.change(field('skill-instructions-input'), { target: { value: 'Étape révisée.' } });
       await click(s.editor.saveDraft);
 
@@ -530,7 +532,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       fireEvent.change(field('skill-name-input'), { target: { value: 'Pas encore enregistré' } });
       const publish = screen.getByRole('button', { name: s.actions.publish }) as HTMLButtonElement;
       expect(publish.disabled).toBe(true);
@@ -544,7 +546,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       backend.failNext(409, { success: false, code: 'skill_transition_invalid' });
       await click(s.actions.publish);
 
@@ -558,7 +560,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample({ status: 'published' })]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click('Ma procédure /ma-procedure Published');
+      await click('Ma procédure /ma-procedurePublished');
       backend.failNext(500, { success: false, message: 'Failed to process the skill request.' });
       await click(s.actions.disable);
 
@@ -574,7 +576,7 @@ describe('SkillsSection', () => {
       expect(screen.getByTestId('skills-publication-unavailable').textContent).toBe(
         s.unavailable.profile_unauthenticated,
       );
-      await click('Ma procédure /ma-procedure Draft');
+      await click('Ma procédure /ma-procedureDraft');
       expect(screen.queryByRole('button', { name: s.actions.publish })).toBeNull();
       expect(screen.getByTestId('skill-editor-status').textContent).toBe(
         s.editor.unavailableNotice.replace('{status}', s.status.draft),
@@ -597,7 +599,7 @@ describe('SkillsSection', () => {
         s.unavailable.node_unsupported,
       );
       expect(screen.getByTestId('skill-status').textContent).toBe(s.status.notServed);
-      await click(`Ma procédure /ma-procedure ${s.status.notServed}`);
+      await click(`Ma procédure /ma-procedure${s.status.notServed}`);
       expect(screen.queryByRole('button', { name: s.actions.publish })).toBeNull();
       // It can still be withdrawn.
       expect(screen.getByRole('button', { name: s.actions.disable })).toBeTruthy();
@@ -609,7 +611,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click(`Ma procédure /ma-procedure ${f.status.draft}`);
+      await click(`Ma procédure /ma-procedure${f.status.draft}`);
       backend.failNext(409, {
         success: false,
         code: 'skill_publication_unavailable',
@@ -628,7 +630,7 @@ describe('SkillsSection', () => {
       const backend = installSkillsBackend([sample()]);
       render(<SkillsSection profileName="docs" />);
       await flushEffects();
-      await click(`Ma procédure /ma-procedure ${f.status.draft}`);
+      await click(`Ma procédure /ma-procedure${f.status.draft}`);
       backend.failNext(409, { success: false, code: 'skill_publication_unavailable' });
       await click(f.actions.publish);
       expect(screen.getByRole('alert').textContent).toBe(f.errors.skill_publication_unavailable);

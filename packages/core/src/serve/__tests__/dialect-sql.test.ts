@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 import { registerDynamicTools } from '../dynamic-tools.js';
 import { computeDistinctValues } from '../distinct-values.js';
 import { makeDialect, dateBucketExpr, type DateBucket } from '../tool-context.js';
@@ -379,7 +379,10 @@ const relations: Relation[] = [
   { fromTable: 'orders', fromColumn: 'user_id', toTable: 'users', toColumn: 'id' },
 ];
 
-function registerFor(databaseType: DbType, executeQuery: ReturnType<typeof vi.fn>) {
+function registerFor(
+  databaseType: DbType,
+  executeQuery: Mock<Parameters<typeof registerDynamicTools>[0]['executeQuery']>,
+) {
   const server = createMockServer();
   registerDynamicTools({
     server: server as unknown as Parameters<typeof registerDynamicTools>[0]['server'],
@@ -394,12 +397,14 @@ function registerFor(databaseType: DbType, executeQuery: ReturnType<typeof vi.fn
 }
 
 /** Collect every SQL string the tools sent to the executor. */
-function sqlCalls(executeQuery: ReturnType<typeof vi.fn>): string[] {
+function sqlCalls(
+  executeQuery: Mock<Parameters<typeof registerDynamicTools>[0]['executeQuery']>,
+): string[] {
   return executeQuery.mock.calls.map((call) => String(call[0]));
 }
 
 describe('tool SQL generation per dialect', () => {
-  let executeQuery: ReturnType<typeof vi.fn>;
+  let executeQuery: Mock<Parameters<typeof registerDynamicTools>[0]['executeQuery']>;
 
   beforeEach(() => {
     executeQuery = vi.fn().mockResolvedValue({ rows: [], fields: [] });

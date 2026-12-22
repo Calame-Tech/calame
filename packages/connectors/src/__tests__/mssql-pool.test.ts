@@ -24,6 +24,8 @@ const { state, poolInstances, recordedInputs } = vi.hoisted(() => ({
     query: vi.fn<(sqlText: string) => Promise<{ recordset: Record<string, unknown>[] }>>(() =>
       Promise.resolve({ recordset: [] }),
     ),
+    cancel: vi.fn<() => void>(),
+    driverSetTimeout: vi.fn<(ms: number) => void>(),
   },
   poolInstances: [] as unknown[],
 }));
@@ -65,7 +67,15 @@ vi.mock('mssql', () => {
       recordedInputs.push([name, value]);
       return this;
     }
+    // The real driver passes its tedious request through this hook before sending it.
+    _setCurrentRequest(_driverRequest: { setTimeout(ms: number): void }): this {
+      return this;
+    }
+    cancel(): void {
+      state.cancel();
+    }
     query(sqlText: string): Promise<{ recordset: Record<string, unknown>[] }> {
+      this._setCurrentRequest({ setTimeout: state.driverSetTimeout });
       return state.query(sqlText);
     }
   }
@@ -87,6 +97,8 @@ describe('MSSQLConnector pool lifecycle', () => {
     state.begin.mockReset().mockResolvedValue(undefined);
     state.rollback.mockReset().mockResolvedValue(undefined);
     state.query.mockReset().mockResolvedValue({ recordset: [] });
+    state.cancel.mockReset();
+    state.driverSetTimeout.mockReset();
     connector = new MSSQLConnector();
   });
 
@@ -164,6 +176,41 @@ describe('MSSQLConnector pool lifecycle', () => {
     state.query.mockResolvedValue({ recordset: [] });
     await connector.query(DSN, 'SELECT 1');
     expect(poolInstances).toHaveLength(1);
+  });
+
+  // --- timeoutMs ------------------------------------------------------------
+
+  it('cancels the request at timeoutMs, then rolls back and keeps the pool', async () => {
+    // Like the driver, only reject once the cancellation has gone through.
+    state.query.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          state.cancel.mockImplementation(() => reject(new Error('Canceled.')));
+        }),
+    );
+    await expect(connector.query(DSN, 'SELECT 1', { timeoutMs: 20 })).rejects.toThrow(
+      /Query timed out after 20ms/,
+    );
+    expect(state.cancel).toHaveBeenCalledTimes(1);
+    expect(state.rollback).toHaveBeenCalledTimes(1);
+    expect(state.close).not.toHaveBeenCalled();
+  });
+
+  it('lifts the 15s driver default when timeoutMs is set, and never cancels a finished query', async () => {
+    vi.useFakeTimers();
+    try {
+      await connector.query(DSN, 'SELECT 1', { timeoutMs: 20_000 });
+      expect(state.driverSetTimeout).toHaveBeenCalledWith(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(state.cancel).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([undefined, 0])('keeps the driver default when timeoutMs is %s', async (timeoutMs) => {
+    await connector.query(DSN, 'SELECT 1', { timeoutMs });
+    expect(state.driverSetTimeout).not.toHaveBeenCalled();
   });
 
   it('closes a half-open pool when the initial connect fails', async () => {

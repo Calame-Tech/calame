@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Calame Tech inc. Licensed under the Business Source License 1.1.
 // See ee/LICENSE.BUSL at the root of the ee/ directory for terms.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { Readable } from 'node:stream';
 
 // ---------------------------------------------------------------------------
@@ -17,9 +17,9 @@ import { Readable } from 'node:stream';
 // ---------------------------------------------------------------------------
 
 interface MockedDriveFiles {
-  get: ReturnType<typeof vi.fn>;
-  list: ReturnType<typeof vi.fn>;
-  export: ReturnType<typeof vi.fn>;
+  get: Mock<(...args: unknown[]) => unknown>;
+  list: Mock<(...args: unknown[]) => unknown>;
+  export: Mock<(...args: unknown[]) => unknown>;
 }
 
 let mockedFiles: MockedDriveFiles;

@@ -19,6 +19,9 @@ root `package.json` version flows to the Docker image and `create-calame`).
   `mssql` 12 with `tedious` ≥ 20.4.1, `unpdf` 1.9 (removes the `canvas` →
   `node-pre-gyp` → `tar` chain), `mysql2` ≥ 3.25.0, `mammoth` ≥ 1.12.3,
   `papaparse` ≥ 5.7.1 and `mcp-remote` 0.19.
+- Fixed the 5 critical and 20 high advisories left in development dependencies:
+  Vitest 4, jsdom 27, Vite ≥ 6.4.6, PostCSS ≥ 8.5.18 and refreshed transitive
+  packages. See `docs/dev-dependency-audit.md`.
 
 ## [0.8.8] - 2026-12-01
 

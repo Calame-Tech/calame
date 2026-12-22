@@ -7,6 +7,13 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ## [Unreleased]
 
+### Fixed
+
+- SQL Server connector: `timeoutMs` (`CALAME_QUERY_TIMEOUT_MS`) is now enforced.
+  It was ignored, so queries ran until they finished or hit the driver's 15 s
+  default. On expiry the statement is cancelled on the server, a "Query timed
+  out" error is returned and the connection goes back to the pool.
+
 ## [0.8.8] - 2026-12-01
 
 ### Added

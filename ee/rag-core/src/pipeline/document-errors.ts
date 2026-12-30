@@ -36,6 +36,18 @@ export class DocumentRejectedError extends Error {
 }
 
 /**
+ * `rag_documents.ingest_error` text for a failed re-index of an indexed
+ * document. Built from a fixed code only: raw errors can quote the document
+ * or a credential, and this message is shown in the UI (which reads the code
+ * back to translate it — see FolderTreeView).
+ */
+export function ingestFailureMessage(
+  code: DocumentRejectionKind | 'cap_exceeded' | 'indexing_error',
+): string {
+  return `Indexing failed (${code}). The last indexed version is still served; the next sync will retry.`;
+}
+
+/**
  * errno codes that mean "someone else holds the file right now". On Windows
  * libuv maps ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION to EBUSY, and a
  * file opened exclusively (or pending deletion, or being scanned by an

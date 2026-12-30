@@ -19,6 +19,7 @@ import { IsolatedParser } from '../../parsers/isolated-parser.js';
 import {
   DocumentRejectedError,
   classifyReadError,
+  ingestFailureMessage,
   isOfficeTempFile,
 } from '../../pipeline/document-errors.js';
 import type { ConnectorLike, RagRouteDeps } from '../types.js';
@@ -362,9 +363,11 @@ describe('runSyncJob — per-file error isolation', () => {
     const failed = await h.sync();
     expect(String(failed['error'])).toContain('doc.txt');
     // Previous version untouched: same row (etag/hash), same chunks, vectors.
-    expect(h.db.prepare(`SELECT * FROM rag_documents WHERE path = 'doc.txt'`).get()).toEqual(
-      before,
-    );
+    // Only the failure marker is added (CALAME-24).
+    expect(h.db.prepare(`SELECT * FROM rag_documents WHERE path = 'doc.txt'`).get()).toEqual({
+      ...(before as Record<string, unknown>),
+      ingest_error: ingestFailureMessage('parse_failed'),
+    });
     expect(chunkTexts(h.db, 'doc.txt').join(' ')).toContain('version one');
     assertConsistent(h.db);
 
@@ -683,6 +686,115 @@ describe('runSyncJob — incremental resync', () => {
     expect(String(job['error'])).toMatch(/stalled\.txt.*timed out/);
     await sleep(250); // let the abandoned embed settle before the DB closes
     assertConsistent(h.db);
+  });
+});
+
+describe('runSyncJob — failed re-index of an indexed document', () => {
+  const savedEnv = { ...process.env };
+  beforeEach(() => {
+    process.env['CALAME_RAG_LOCKED_RETRIES'] = '0';
+    process.env['CALAME_RAG_MAX_DOC_BYTES'] = '1024';
+    resetRememberedRejectionsForTests();
+  });
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  const ingestError = (h: Harness, path: string): string | null | undefined =>
+    (
+      h.db.prepare(`SELECT ingest_error AS e FROM rag_documents WHERE path = ?`).get(path) as
+        | { e: string | null }
+        | undefined
+    )?.e;
+
+  /** Parser failing on demand, with a message quoting the document and a secret. */
+  function flakyHarness(files: Map<string, FakeFile>) {
+    const state = { failing: false, parsed: 0 };
+    const h = makeHarness(files, async (_mime, buffer) => {
+      state.parsed++;
+      const text = buffer.toString('utf8');
+      if (state.failing) throw new Error(`token=sk-secret-123 near "${text}"`);
+      return { text };
+    });
+    return { h, state };
+  }
+
+  it('retries a rejected update on every sync, unchanged file included, then clears the error', async () => {
+    const files = new Map<string, FakeFile>([['doc.txt', { body: 'version one', etag: 'v1' }]]);
+    const { h, state } = flakyHarness(files);
+    await h.sync();
+    expect(ingestError(h, 'doc.txt')).toBeNull();
+
+    files.set('doc.txt', { body: 'version two', etag: 'v2' });
+    state.failing = true;
+    for (let i = 0; i < 2; i++) {
+      const parsedBefore = state.parsed;
+      const job = await h.sync();
+      expect(state.parsed).toBe(parsedBefore + 1);
+      expect(job['rejected_documents']).toBe(1);
+      expect(ingestError(h, 'doc.txt')).toBe(ingestFailureMessage('parse_failed'));
+      expect(ingestError(h, 'doc.txt')).not.toMatch(/secret|version (one|two)/);
+      expect(chunkTexts(h.db, 'doc.txt')).toEqual(['version one']);
+    }
+
+    state.failing = false;
+    const ok = await h.sync();
+    expect(ok['indexed_documents']).toBe(1);
+    expect(ingestError(h, 'doc.txt')).toBeNull();
+    expect(chunkTexts(h.db, 'doc.txt')).toEqual(['version two']);
+    assertConsistent(h.db);
+
+    // Healthy again: back on the etag fast-path.
+    expect((await h.sync())['skipped_by_etag']).toBe(1);
+  });
+
+  it('clears the error when the file goes back to its indexed content', async () => {
+    const files = new Map<string, FakeFile>([['doc.txt', { body: 'version one', etag: 'v1' }]]);
+    const { h, state } = flakyHarness(files);
+    await h.sync();
+    files.set('doc.txt', { body: 'version two', etag: 'v2' });
+    state.failing = true;
+    await h.sync();
+    expect(ingestError(h, 'doc.txt')).not.toBeNull();
+
+    // Same etag as the indexed copy: must not be skipped with a stale error.
+    files.set('doc.txt', { body: 'version one', etag: 'v1' });
+    const job = await h.sync();
+    expect(job['unchanged_documents']).toBe(1);
+    expect(ingestError(h, 'doc.txt')).toBeNull();
+    expect(chunkTexts(h.db, 'doc.txt')).toEqual(['version one']);
+  });
+
+  it('flags read failures too, with the reason but not the raw error', async () => {
+    const files = new Map<string, FakeFile>([['doc.txt', { body: 'version one', etag: 'v1' }]]);
+    const h = makeHarness(files);
+    await h.sync();
+    files.set('doc.txt', { body: errnoStream('EBUSY'), etag: 'v2' });
+    await h.sync();
+    expect(ingestError(h, 'doc.txt')).toBe(ingestFailureMessage('locked'));
+    files.set('doc.txt', { body: 'x'.repeat(4096), etag: 'v3' });
+    await h.sync();
+    expect(ingestError(h, 'doc.txt')).toBe(ingestFailureMessage('too_large'));
+    expect(chunkTexts(h.db, 'doc.txt')).toEqual(['version one']);
+  });
+
+  it('leaves unsupported documents on their own marker and fast-path', async () => {
+    const mimeType = 'application/x-foo';
+    const files = new Map<string, FakeFile>([['doc.xyz', { body: 'v1', mimeType, etag: 'v1' }]]);
+    const h = makeHarness(files);
+    await h.sync();
+    const unsupported = ingestError(h, 'doc.xyz');
+    expect(unsupported).toMatch(/^No RAG parser is registered/);
+    expect((await h.sync())['skipped_by_etag']).toBe(1);
+
+    // Touched, same bytes: the hash match must not make it look healthy.
+    // Unreadable: there is no indexed version to warn about.
+    files.set('doc.xyz', { body: 'v1', mimeType, etag: 'v2' });
+    await h.sync();
+    expect(ingestError(h, 'doc.xyz')).toBe(unsupported);
+    files.set('doc.xyz', { body: errnoStream('EACCES'), mimeType, etag: 'v3' });
+    await h.sync();
+    expect(ingestError(h, 'doc.xyz')).toBe(unsupported);
   });
 });
 

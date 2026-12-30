@@ -96,6 +96,9 @@ const FR = {
   loading: 'Chargement…',
   emptyFolder: 'Dossier vide.',
   unsupported: 'Non supporté',
+  outOfDate: 'Non à jour',
+  outOfDateHint:
+    'La dernière indexation a échoué. La recherche utilise encore la dernière version indexée ; nouvel essai à la prochaine synchronisation.',
   syncRunning: 'Synchronisation en cours…',
   syncingEllipsis: 'Synchronisation…',
   syncNow: 'Synchroniser',
@@ -193,6 +196,9 @@ const EN: typeof FR = {
   loading: 'Loading…',
   emptyFolder: 'Empty folder.',
   unsupported: 'Unsupported',
+  outOfDate: 'Out of date',
+  outOfDateHint:
+    'The last indexing attempt failed. Search still uses the last indexed version; the next sync will retry.',
   syncRunning: 'Sync in progress…',
   syncingEllipsis: 'Syncing…',
   syncNow: 'Sync',

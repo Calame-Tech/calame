@@ -14,11 +14,15 @@ import type {
   RagSource,
   RagSourceType,
 } from '../types.js';
-import { RAG_LISTING_SKIP_TOO_LARGE_PREFIX } from '../types.js';
+import { RAG_LISTING_SKIP_TOO_LARGE_PREFIX, isUnsupportedFormatIngestError } from '../types.js';
 import type { ConnectorLike, RagRouteDeps } from './types.js';
 import { EmbeddingCapExceededError } from '../jobs/embedding-cap.js';
 import { UnsupportedMimeTypeError } from '../parsers/index.js';
-import { DocumentRejectedError, isOfficeTempFile } from '../pipeline/document-errors.js';
+import {
+  DocumentRejectedError,
+  ingestFailureMessage,
+  isOfficeTempFile,
+} from '../pipeline/document-errors.js';
 import { fetchDocumentBytes, readDocTimeoutMs, withTimeout } from './sync-io.js';
 import { timePhase } from '../pipeline/phase-timings.js';
 import { logSyncHeap } from '../jobs/heap-guard.js';
@@ -229,18 +233,15 @@ async function walkConnector(
 }
 
 /**
- * True when a stored `ingest_error` is the deterministic "unsupported format"
- * kind (thrown as {@link UnsupportedMimeTypeError} and persisted verbatim by
- * `markDocumentUnsupported`). These docs are content-stable failures: as long
- * as the file's etag hasn't changed, re-fetching and re-diagnosing them every
- * sync is pure waste — the etag fast-path may skip them. Every OTHER error
- * kind (parser crash, embedding outage, timeout, …) is treated as transient
- * and stays retryable on every sync, exactly as before. Matching on the
- * message prefix is deliberate: the error class isn't persisted, only its
- * message is, and the prefix is owned by UnsupportedMimeTypeError's ctor.
+ * True when the stored row still serves an indexed version of the document:
+ * not deleted, and not a metadata-only "unsupported format" row.
  */
-function isUnsupportedFormatIngestError(message: string): boolean {
-  return message.startsWith('No RAG parser is registered');
+function hasIndexedVersion(existing: ReturnType<typeof lookupExistingDoc>): boolean {
+  return (
+    existing !== null &&
+    existing.deletedAt === null &&
+    (existing.ingestError === null || !isUnsupportedFormatIngestError(existing.ingestError))
+  );
 }
 
 /**
@@ -509,6 +510,25 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
         rejectedStmt.run(JSON.stringify(rejectedFiles), jobId);
       }
     };
+    /**
+     * Flag an indexed document whose refresh just failed: its last indexed
+     * version stays searchable, but no longer silently. Etag and hash are left
+     * alone (they describe that version), so the next sync retries the file.
+     * Best effort — if storage itself is failing, the sync already reports it.
+     */
+    const markStale = (path: string, code: Parameters<typeof ingestFailureMessage>[0]): void => {
+      try {
+        if (!hasIndexedVersion(lookupExistingDoc(deps.db, source.id, path))) return;
+        deps.db
+          .prepare(`UPDATE rag_documents SET ingest_error = ? WHERE source_id = ? AND path = ?`)
+          .run(ingestFailureMessage(code), source.id, path);
+      } catch (err: unknown) {
+        const m = err instanceof Error ? err.message : String(err);
+        deps.logger?.warn(`[rag-sync] could not flag ${path} as out of date: ${m}`, {
+          component: `rag-sync/${source.id}`,
+        });
+      }
+    };
     // The file being worked on is written BEFORE its fetch/parse starts, so
     // the history shows which file is running (and since when) even while a
     // slow or stuck one runs into its timeout and the counters don't move.
@@ -531,6 +551,7 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
         if (listingError !== null && listingError.startsWith(RAG_LISTING_SKIP_TOO_LARGE_PREFIX)) {
           skippedTooLarge++;
           recordRejection(doc.path, 'too_large', listingError);
+          markStale(doc.path, 'too_large');
           processed++;
           consecutiveFailures = 0; // a deliberate skip is not a failure
           deps.logger?.info(`[rag-sync] SKIPPED (too large) ${doc.path}: ${listingError}`, {
@@ -547,14 +568,14 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
         // Without this, the pipeline only short-circuits on sha256
         // AFTER the buffer has been fetched — wasteful for S3/HTTP.
         const docEtag = doc.etag ?? null;
+        const existing = lookupExistingDoc(deps.db, source.id, doc.path);
         if (docEtag !== null && docEtag !== '') {
-          const existing = lookupExistingDoc(deps.db, source.id, doc.path);
           if (
             existing !== null &&
             existing.deletedAt === null &&
             existing.etag === docEtag &&
-            // Docs that previously failed with a TRANSIENT error (parser
-            // crash, embedding outage, …) are retried every sync. Docs whose
+            // Docs whose last re-index failed (parser crash, embedding
+            // outage, …) are retried every sync. Docs whose
             // failure is the deterministic "unsupported format" kind are
             // skipped like healthy ones while their etag is unchanged: the
             // outcome cannot change until the file itself does, so they are
@@ -584,7 +605,11 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
 
         // Same bytes as a previous content-stable rejection (corrupt, parser
         // timeout, too large): report it again without re-reading/re-parsing.
-        const remembered = recallRejection(source.id, doc.path, docEtag);
+        // Not when an older version is still being served: search would stay
+        // out of date, so that file is retried on every sync.
+        const remembered = hasIndexedVersion(existing)
+          ? null
+          : recallRejection(source.id, doc.path, docEtag);
         if (remembered !== null) {
           recordRejection(doc.path, remembered.kind, remembered.reason);
           processed++;
@@ -690,6 +715,7 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
           // if any, is left untouched.
           recordRejection(doc.path, err.kind, err.message);
           rememberRejection(source.id, doc.path, doc.etag ?? null, err.kind, err.message);
+          markStale(doc.path, err.kind);
           deps.logger?.warn(`[rag-sync] REJECTED (${err.kind}) ${doc.path}: ${err.message}`, {
             component: `rag-sync/${source.id}`,
           });
@@ -697,6 +723,10 @@ async function runSyncJobBody(deps: RagRouteDeps, sourceId: string, jobId: strin
           const errMsg = err instanceof Error ? err.message : String(err);
           failures++;
           lastError = errMsg;
+          markStale(
+            doc.path,
+            err instanceof EmbeddingCapExceededError ? 'cap_exceeded' : 'indexing_error',
+          );
           deps.logger?.warn(`[rag-sync] FAILED ${doc.path}: ${errMsg}`, {
             component: `rag-sync/${source.id}`,
           });

@@ -22,8 +22,9 @@ const MAX_REMEMBERED_REJECTIONS = 10_000;
  * syncs report the same rejection WITHOUT re-reading and re-parsing the file
  * — otherwise a DOCX that runs the parser into its 120 s timeout would cost
  * 120 s on every watcher-triggered sync. In memory only (no schema change):
- * the first sync after a restart retries each such file once. A rejected
- * update of an indexed document keeps its last valid version either way.
+ * the first sync after a restart retries each such file once. The sync does
+ * not consult it for a rejected update of an indexed document: that one is
+ * retried every time, since search keeps serving its older version meanwhile.
  */
 const rejectedByEtag = new Map<string, { etag: string; kind: string; reason: string }>();
 

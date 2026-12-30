@@ -109,9 +109,13 @@ export interface RagDocument {
   deletedAt: string | null;
   /**
    * Non-null when the last sync attempted to ingest this file but the
-   * pipeline couldn't process it (e.g. unsupported MIME type, parser error).
-   * The document row is kept so the file still shows up in the tree view —
-   * the frontend renders a badge using this message. NULL on healthy docs.
+   * pipeline couldn't process it. NULL on healthy docs. Two kinds, told apart
+   * by {@link isUnsupportedFormatIngestError}:
+   *  - unsupported format: metadata-only row, nothing searchable;
+   *  - failed re-index of an indexed document: the last indexed version is
+   *    still served. The message is built from a fixed reason code, never
+   *    from the raw error (which may quote the document or a secret).
+   * The frontend renders a badge in both cases.
    *
    * Cleared automatically when a subsequent sync succeeds (e.g. after a new
    * parser is added for the format).
@@ -134,6 +138,17 @@ export interface RagDocument {
  * dependency direction stays one-way (rag-connectors → rag-core, never back).
  */
 export const RAG_LISTING_SKIP_TOO_LARGE_PREFIX = 'skipped-too-large:';
+
+/**
+ * True when a stored `ingest_error` is the deterministic "unsupported format"
+ * kind (thrown as `UnsupportedMimeTypeError` and persisted verbatim by
+ * `markDocumentUnsupported`). Matching on the message prefix is deliberate:
+ * the error class isn't persisted, only its message is, and the prefix is
+ * owned by UnsupportedMimeTypeError's ctor.
+ */
+export function isUnsupportedFormatIngestError(message: string): boolean {
+  return message.startsWith('No RAG parser is registered');
+}
 
 /**
  * A chunk of a document used for retrieval. The embedding vector itself is

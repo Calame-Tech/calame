@@ -9,6 +9,18 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ### Fixed
 
+- **Documents mentioning a model special token are indexed.** A file containing
+  `<|endoftext|>`, `<|fim_prefix|>`, `<|im_start|>`, … failed at every sync with
+  "Disallowed special token found". These sequences are now plain text for the
+  tokenizer, neither removed nor interpreted.
+- **A failed re-index is visible on the document.** When a new version of an
+  indexed document fails (parser, embeddings, unreadable or oversized file),
+  the last indexed version stays searchable as before, but the document now
+  carries an `ingest_error` and an "Out of date" / « Non à jour » badge in the
+  folder tree. The message is a fixed reason, never the raw error. The document
+  is retried at every sync, even if the file has not changed, and the badge
+  goes away once it succeeds. This includes files the parser rejects, which
+  were previously not re-read until they changed.
 - SQL Server connector: `timeoutMs` (`CALAME_QUERY_TIMEOUT_MS`) is now enforced.
   It was ignored, so queries ran until they finished or hit the driver's 15 s
   default. On expiry the statement is cancelled on the server, a "Query timed

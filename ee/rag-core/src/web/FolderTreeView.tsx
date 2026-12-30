@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useActiveSyncJobs } from './useActiveSyncJobs.js';
 import { KB_MANAGER_STRINGS as T } from './strings/kb-manager.js';
-import type { RagDocument, RagFolder } from '../types.js';
+import { SYNC_PANELS_STRINGS } from './strings/sync-panels.js';
+import { isUnsupportedFormatIngestError, type RagDocument, type RagFolder } from '../types.js';
 import {
   apiGet,
   apiPost,
@@ -44,6 +45,20 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} ${units.b}`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${units.kb}`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} ${units.mb}`;
+}
+
+/** Badge label and tooltip of a document carrying an `ingestError`. */
+function ingestErrorBadge(ingestError: string): { label: string; title: string } {
+  if (isUnsupportedFormatIngestError(ingestError)) {
+    return { label: T.unsupported, title: ingestError };
+  }
+  // Reason code written by `ingestFailureMessage` (pipeline/document-errors.ts).
+  const code = /^Indexing failed \((\w+)\)/.exec(ingestError)?.[1] ?? '';
+  const reason = SYNC_PANELS_STRINGS.rejectionKind[code];
+  return {
+    label: T.outOfDate,
+    title: reason ? `${reason}. ${T.outOfDateHint}` : T.outOfDateHint,
+  };
 }
 
 function FileIcon() {
@@ -293,6 +308,7 @@ export default function FolderTreeView({ source, refreshKey = 0 }: FolderTreeVie
   const renderDocument = (doc: RagDocument, depth: number): ReactNode => {
     const isDeleted = doc.deletedAt !== null;
     const hasIngestError = doc.ingestError !== null;
+    const badge = doc.ingestError !== null ? ingestErrorBadge(doc.ingestError) : null;
     return (
       <li
         key={doc.id}
@@ -305,12 +321,12 @@ export default function FolderTreeView({ source, refreshKey = 0 }: FolderTreeVie
         <span className={`text-sm truncate ${hasIngestError ? 'text-gray-400' : 'text-gray-300'}`}>
           {doc.name}
         </span>
-        {hasIngestError && (
+        {badge && (
           <span
             className="text-[11px] uppercase tracking-wide text-amber-400 bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.5 rounded flex-shrink-0"
-            title={doc.ingestError ?? ''}
+            title={badge.title}
           >
-            {T.unsupported}
+            {badge.label}
           </span>
         )}
         <span className="text-xs text-gray-400 ml-auto pl-2 flex-shrink-0">

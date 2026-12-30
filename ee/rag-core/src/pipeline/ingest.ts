@@ -7,6 +7,7 @@ import path from 'node:path';
 import { nanoid } from 'nanoid';
 import type { Database as BetterSqlite3Database } from 'better-sqlite3';
 import type { EmbeddingClient, RagDocument, RagFolder, RagSource, VectorStore } from '../types.js';
+import { isUnsupportedFormatIngestError } from '../types.js';
 import { pickChunker } from '../chunker/index.js';
 import type { ChunkOptions } from '../chunker/types.js';
 import { getParserForMimeType, UnsupportedMimeTypeError } from '../parsers/index.js';
@@ -225,6 +226,7 @@ export class IngestionPipeline {
    * previously indexed version (row, chunks, vectors, hash, etag) is left
    * exactly as it was and stays searchable; because its stored etag/hash
    * still describe the OLD content, the next sync retries the new content.
+   * (The sync worker then sets `ingest_error` on the row to flag it.)
    * A brand-new document that fails leaves no row at all.
    */
   async ingestDocument(input: IngestDocumentInput): Promise<RagDocument> {
@@ -251,13 +253,20 @@ export class IngestionPipeline {
     // is also the convergence path for rows indexed before the connector
     // reported etags (stored etag NULL): one hash-matched sync stamps the
     // fingerprint and subsequent syncs skip without fetching.
+    // The file matches the indexed version again, so a failed re-index
+    // recorded in between is over; an unsupported format stays unsupported.
     if (existing && existing.hash === hash && existing.deleted_at === null) {
       const nextEtag = input.etag ?? null;
-      if (existing.etag !== nextEtag) {
+      const nextError =
+        existing.ingest_error && isUnsupportedFormatIngestError(existing.ingest_error)
+          ? existing.ingest_error
+          : null;
+      if (existing.etag !== nextEtag || existing.ingest_error !== nextError) {
         this.db
-          .prepare(`UPDATE rag_documents SET etag = ? WHERE id = ?`)
-          .run(nextEtag, existing.id);
+          .prepare(`UPDATE rag_documents SET etag = ?, ingest_error = ? WHERE id = ?`)
+          .run(nextEtag, nextError, existing.id);
         existing.etag = nextEtag;
+        existing.ingest_error = nextError;
       }
       input.onUnchanged?.();
       return rowToDocument(existing);

@@ -26,6 +26,8 @@ import { UserManager } from '../../user.js';
 import { AuditLog } from '../../audit.js';
 import { registerServeRoute } from '../serve.js';
 import { mcpRequestsInFlight } from '../../memory-monitor.js';
+import { TokenManager } from '../../token.js';
+import { listenRequest, trackKeepAliveTimers } from './fixtures/mcp-subscription.js';
 
 const SESSIONS = Number.parseInt(process.env['CALAME_TEST_MCP_LEAK_ITERATIONS'] ?? '', 10) || 2000;
 const WARMUP = 1000;
@@ -118,7 +120,8 @@ async function abandonedSession(): Promise<void> {
   // No DELETE / no close: the client just goes away.
 }
 
-it(`heap stays flat across ${SESSIONS} abandoned MCP sessions`, async () => {
+/** Serves the `demo` profile over a throw-away SQLite source. */
+async function serveDemo(authMode: 'open' | 'token'): Promise<void> {
   const file = path.join(dir, 'demo.sqlite');
   const raw = new Database(file);
   raw.exec(
@@ -135,12 +138,16 @@ it(`heap stays flat across ${SESSIONS} abandoned MCP sessions`, async () => {
     demo: {
       name: 'demo',
       label: 'demo',
-      authMode: 'open',
+      authMode,
       sources: ['default'],
       scopes: { default: { kind: 'relational', selectedTables: { main: ['items'] } } },
     } as unknown as ServeProfile,
   };
   state.activeProfileNames.add('demo');
+}
+
+it(`heap stays flat across ${SESSIONS} abandoned MCP sessions`, async () => {
+  await serveDemo('open');
 
   const gc = getGc();
   let baseline = 0;
@@ -164,4 +171,63 @@ it(`heap stays flat across ${SESSIONS} abandoned MCP sessions`, async () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   expect(mcpRequestsInFlight()).toBe(0);
+}, 600_000);
+
+/**
+ * The `open` profile above never reaches the 2026-07-28 handler: only an
+ * authenticated profile does. Each subscription is a permanent SSE stream that
+ * the client drops; before the fix every one of them kept its request, its
+ * handler and a 15 s keep-alive timer forever.
+ */
+it('heap stays flat across dropped subscriptions/listen streams (token profile)', async () => {
+  await serveDemo('token');
+  state.tokenManager = new TokenManager(db);
+  const bearer = state.tokenManager.generateToken('demo', 'fixture', 'default')._plaintextToken;
+  const timers = trackKeepAliveTimers();
+  const batchSize = 20;
+  let started = 0;
+
+  const droppedSubscription = async (): Promise<void> => {
+    const client = new AbortController();
+    const giveUp = setTimeout(() => client.abort(), 1000);
+    try {
+      const res = await fetch(`${origin}/mcp/demo`, {
+        ...listenRequest(bearer),
+        signal: client.signal,
+      });
+      const first = await res.body!.getReader().read();
+      if (Buffer.from(first.value ?? []).includes('subscriptions/acknowledged')) started++;
+    } catch {
+      // Gave up: nothing was received (`started` tells).
+    } finally {
+      clearTimeout(giveUp);
+      client.abort();
+    }
+  };
+  const drop = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += batchSize) {
+      await Promise.all(Array.from({ length: batchSize }, droppedSubscription));
+    }
+    for (let i = 0; i < 100 && timers.live.size + mcpRequestsInFlight() > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  try {
+    const gc = getGc();
+    await drop(200);
+    const baseline = heapAfterGc(gc);
+    await drop(400);
+    const growth = heapAfterGc(gc) - baseline;
+    console.info(
+      `[mcp-subscription-leak] 400 dropped subscriptions: growth ${(growth / 1048576).toFixed(2)} MB, ` +
+        `${started}/600 started, ${timers.live.size} keep-alive timers left`,
+    );
+    expect(timers.live.size).toBe(0);
+    expect(mcpRequestsInFlight()).toBe(0);
+    expect(started).toBe(600);
+    expect(growth).toBeLessThan(MAX_GROWTH_BYTES);
+  } finally {
+    timers.restore();
+  }
 }, 600_000);

@@ -20,6 +20,9 @@ export const DEFAULT_HEAP_WARN_RATIO = 0.75;
 // MCP endpoint activity. The endpoint is stateless (one McpServer +
 // transport per POST), so "open sessions" are the requests in flight.
 let mcpInFlight = 0;
+// Open `subscriptions/listen` streams. They last as long as the client stays
+// connected, so they are counted apart from the requests in flight.
+const mcpSubscriptions = new Set<object>();
 let mcpRequestsSinceReport = 0;
 
 /**
@@ -32,8 +35,18 @@ export function trackMcpRequest(res: {
   mcpInFlight++;
   mcpRequestsSinceReport++;
   res.once('close', () => {
-    mcpInFlight--;
+    if (!mcpSubscriptions.delete(res)) mcpInFlight--;
   });
+}
+
+/**
+ * Reclassify a tracked request (see `trackMcpRequest`), still open, as a
+ * long-lived subscription until its response is closed.
+ */
+export function trackMcpSubscription(res: object): void {
+  if (mcpSubscriptions.has(res)) return;
+  mcpSubscriptions.add(res);
+  mcpInFlight--;
 }
 
 /** MCP requests currently in flight (test / diagnostics helper). */
@@ -44,6 +57,7 @@ export function mcpRequestsInFlight(): number {
 /** Test-only: reset the MCP counters (module state). */
 export function resetMcpRequestStatsForTests(): void {
   mcpInFlight = 0;
+  mcpSubscriptions.clear();
   mcpRequestsSinceReport = 0;
 }
 
@@ -83,6 +97,7 @@ export interface MemoryReport {
   rss: number;
   external: number;
   mcpInFlight: number;
+  mcpSubscriptions: number;
   mcpRequests: number;
   overThreshold: boolean;
 }
@@ -108,6 +123,7 @@ export function reportMemory(
     rss: usage.rss,
     external: usage.external,
     mcpInFlight,
+    mcpSubscriptions: mcpSubscriptions.size,
     mcpRequests: mcpRequestsSinceReport,
     overThreshold: thresholdBytes > 0 && usage.heapUsed > thresholdBytes,
   };
@@ -116,7 +132,8 @@ export function reportMemory(
   logger.info(
     `heapUsed=${toMb(report.heapUsed)}MB heapTotal=${toMb(report.heapTotal)}MB ` +
       `heapLimit=${toMb(heapLimit)}MB rss=${toMb(report.rss)}MB external=${toMb(report.external)}MB ` +
-      `mcpInFlight=${report.mcpInFlight} mcpRequestsSinceLastReport=${report.mcpRequests}`,
+      `mcpInFlight=${report.mcpInFlight} mcpSubscriptions=${report.mcpSubscriptions} ` +
+      `mcpRequestsSinceLastReport=${report.mcpRequests}`,
     meta,
   );
   if (report.overThreshold) {

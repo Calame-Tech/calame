@@ -38,7 +38,7 @@ import { verifyBearerToken } from './serve/bearer-auth.js';
 import { registerToolsViaAdapters } from './serve/registration.js';
 import { createOnWriteRequest } from './serve/write-wiring.js';
 import { serveProfileSkills, skillPublicationBlocker } from './serve/skills-runtime.js';
-import { trackMcpRequest } from '../memory-monitor.js';
+import { trackMcpRequest, trackMcpSubscription } from '../memory-monitor.js';
 
 // Re-exports preserving the public API of this module. Other route files and
 // tests import these symbols from './serve.js'; they now live in the serve/*
@@ -70,6 +70,8 @@ export function registerServeRoute(app: Express, state: AppState): void {
       return;
     }
     const { tenantId, profileName } = route;
+    /** v1 server of this request, released on every exit path. */
+    let v1Server: McpServer | undefined;
 
     try {
       // --- Resolve the profile early to determine auth mode ---
@@ -426,6 +428,7 @@ export function registerServeRoute(app: Express, state: AppState): void {
         { name: `calame-${profileName}`, version: '2.0.0' },
         instructions ? { instructions } : undefined,
       );
+      v1Server = mcpServer;
       // Short reminder appended to the rag_* tool descriptions for clients
       // that ignore `initialize.instructions`. Only tracked when non-empty.
       const toolDescriptionSuffix = buildToolDescriptionSuffix(profile);
@@ -693,6 +696,13 @@ export function registerServeRoute(app: Express, state: AppState): void {
             }),
           instructions,
           registeredTools: skillsRuntimeTools,
+          onSubscription: (subscription) => {
+            trackMcpSubscription(res);
+            state.addMcpSubscription({
+              ...subscription,
+              isActive: () => isServeProfileActive(state, tenantId, profileName),
+            });
+          },
         }))
       ) {
         return;
@@ -703,16 +713,19 @@ export function registerServeRoute(app: Express, state: AppState): void {
         sessionIdGenerator: undefined,
       });
 
-      // Connect server to transport, handle the request, then clean up
+      // Connect server to transport and handle the request (cleaned up below)
       await mcpServer.connect(transport);
       await transport.handleRequest(req, res, req.body);
-      await mcpServer.close();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       state.logger?.error('Error', { component: `mcp/${profileName}`, error: message });
       if (!res.headersSent) {
         res.status(500).json({ error: message });
       }
+    } finally {
+      await v1Server?.close().catch((error: unknown) => {
+        state.logger?.error('Error', { component: `mcp/${profileName}`, error: String(error) });
+      });
     }
   });
 

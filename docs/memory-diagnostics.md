@@ -11,12 +11,15 @@ page explains how to capture a heap snapshot the next time it grows.
 Every 10 minutes the server logs one `info` line (component `memory`):
 
 ```
-[memory] heapUsed=142.3MB heapTotal=170.0MB heapLimit=4144.0MB rss=402.1MB external=12.4MB mcpInFlight=0 mcpRequestsSinceLastReport=318
+[memory] heapUsed=142.3MB heapTotal=170.0MB heapLimit=4144.0MB rss=402.1MB external=12.4MB mcpInFlight=0 mcpSubscriptions=2 mcpRequestsSinceLastReport=318
 ```
 
 - `mcpInFlight`: MCP requests (`POST /mcp/<profile>`) currently being served.
   The endpoint is stateless, so this is the number of open MCP "sessions";
   it should return to 0 between client calls.
+- `mcpSubscriptions`: open `subscriptions/listen` streams (MCP 2026-07-28), not
+  included in `mcpInFlight`. Each lasts as long as its client stays connected;
+  a number that only ever grows means they are not released.
 - `mcpRequestsSinceLastReport`: MCP requests received since the previous line.
 
 When `heapUsed` crosses the warning threshold, a `warn` line follows it:
@@ -83,3 +86,9 @@ Measured after a forced GC, with throw-away data in a temp directory:
 
 The production server ran Node 26.7.0, which was not available in the test
 environment — a runtime-specific retention is not excluded.
+
+These measurements used `open` profiles, which never reach the 2026-07-28
+handler. On authenticated profiles, a heap snapshot later showed the
+`subscriptions/listen` streams being retained after the client had left; this is
+fixed and guarded by `mcp-session-memory.integration.test.ts` (token profile)
+and `serve-subscriptions.integration.test.ts`.

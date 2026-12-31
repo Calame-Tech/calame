@@ -9,6 +9,17 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ### Fixed
 
+- **Vault heap growth caused by MCP subscriptions** (`JavaScript heap out of
+  memory`; 235 → 594 MB in 20 h on a real vault). A `subscriptions/listen`
+  request (MCP 2026-07-28, authenticated profiles) is answered with a permanent
+  event stream, but the server waited for its end before sending anything: the
+  client received nothing, and each subscription kept its request, its handler
+  and a keep-alive message every 15 s forever, even after the client had left.
+  Event streams are now sent as they are produced, at the client's pace, and
+  everything is released when the client disconnects, even before the first
+  byte. Stopping a profile or the server ends its open subscriptions instead of
+  leaving them open or waiting for the 15 s forced exit. The periodic memory
+  report counts them apart from the requests in flight (`mcpSubscriptions`).
 - **Documents mentioning a model special token are indexed.** A file containing
   `<|endoftext|>`, `<|fim_prefix|>`, `<|im_start|>`, … failed at every sync with
   "Disallowed special token found". These sequences are now plain text for the

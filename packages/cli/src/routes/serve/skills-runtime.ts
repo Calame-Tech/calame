@@ -27,6 +27,9 @@
  * active-profile check, configuration resolution and tool registration, and
  * only for non-`open` profiles.
  */
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import type { Request, Response } from 'express';
 import type { RegisteredTool as LegacyRegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
@@ -104,8 +107,8 @@ async function loadPublishedSkills(
   return published;
 }
 
-/** Express (already body-parsed) request → web-standard Request. */
-function toWebRequest(req: Request): globalThis.Request {
+/** Express (already body-parsed) request → web-standard Request, aborted by `signal`. */
+function toWebRequest(req: Request, signal: AbortSignal): globalThis.Request {
   const headers = new Headers();
   for (const [key, value] of Object.entries(req.headers)) {
     if (['host', 'connection', 'content-length', 'transfer-encoding'].includes(key)) continue;
@@ -113,7 +116,31 @@ function toWebRequest(req: Request): globalThis.Request {
     else if (Array.isArray(value)) headers.set(key, value.join(', '));
   }
   const url = new URL(req.originalUrl, `http://${req.headers.host ?? 'localhost'}`);
-  return new Request(url, { method: 'POST', headers, body: JSON.stringify(req.body ?? null) });
+  return new Request(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(req.body ?? null),
+    signal,
+  });
+}
+
+/** How long a client may take to read the end of a subscription we close. */
+const SUBSCRIPTION_CLOSE_GRACE_MS = 1000;
+
+/** What a stream to a client that went away fails with: not an error. */
+const DISCONNECT_CODES = new Set(['ERR_STREAM_PREMATURE_CLOSE', 'ECONNRESET', 'EPIPE']);
+
+/**
+ * Sends an SSE body as it is produced, at the client's pace. Resolves at the
+ * end of the stream or when the client leaves (which cancels the body).
+ */
+async function streamBody(body: globalThis.ReadableStream, res: Response): Promise<void> {
+  res.flushHeaders();
+  try {
+    await pipeline(Readable.fromWeb(body as NodeReadableStream), res);
+  } catch (error) {
+    if (!DISCONNECT_CODES.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  }
 }
 
 export interface ProfileSkillsOptions {
@@ -127,6 +154,12 @@ export interface ProfileSkillsOptions {
   instructions?: string;
   /** Tools registered on this request's v1 server, by name. */
   registeredTools: ReadonlyMap<string, LegacyRegisteredTool>;
+  /**
+   * Called when the response is a `subscriptions/listen` stream, which stays
+   * open until the client leaves or `close` is called. `close` ends it
+   * gracefully, then resolves once the response is closed, like `closed`.
+   */
+  onSubscription?: (subscription: { close: () => Promise<void>; closed: Promise<void> }) => void;
 }
 
 /**
@@ -138,14 +171,35 @@ export async function serveProfileSkills(
   req: Request,
   res: Response,
   profileName: string,
-  { db, tenantId, onInvalidSkill, instructions, registeredTools }: ProfileSkillsOptions,
+  {
+    db,
+    tenantId,
+    onInvalidSkill,
+    instructions,
+    registeredTools,
+    onSubscription,
+  }: ProfileSkillsOptions,
 ): Promise<boolean> {
+  // Installed before any await: the client may leave at any time, and `close`
+  // is emitted only once (`destroyed`: it already left). A single listener for
+  // every use: `pipeline` adds its own, close to Node's limit of 10.
+  const disconnect = new AbortController();
+  if (res.destroyed) disconnect.abort();
+  const closed = new Promise<void>((resolve) => {
+    res.once('close', () => {
+      if (!res.writableFinished) disconnect.abort();
+      resolve();
+    });
+  });
+  const { signal } = disconnect;
+
   const { createMcpHandler, isLegacyRequest, McpServer } =
     await import('@modelcontextprotocol/server');
-  const webRequest = toWebRequest(req);
+  const webRequest = toWebRequest(req, signal);
   if (await isLegacyRequest(webRequest, req.body)) return false;
 
   const { SkillsExtension } = await import('@modelcontextprotocol/server/ext/skills');
+  if (signal.aborted) return true;
   // Read once per HTTP request (each request is stateless): every discovery
   // or read sees the store as it is now.
   let pending: Promise<PublishedSkills> | undefined;
@@ -197,9 +251,27 @@ export async function serveProfileSkills(
   );
   try {
     const response = await handler.fetch(webRequest, { parsedBody: req.body });
+    if (signal.aborted) {
+      await response.body?.cancel();
+      return true;
+    }
     res.status(response.status);
     response.headers.forEach((value, key) => res.setHeader(key, value));
-    res.send(Buffer.from(await response.arrayBuffer()));
+    if (response.body && response.headers.get('content-type')?.startsWith('text/event-stream')) {
+      if (req.body?.method === 'subscriptions/listen') {
+        const close = async () => {
+          // A client that no longer reads never gets to the end of the stream.
+          const timer = setTimeout(() => res.destroy(), SUBSCRIPTION_CLOSE_GRACE_MS);
+          await handler.close();
+          await closed;
+          clearTimeout(timer);
+        };
+        onSubscription?.({ close, closed });
+      }
+      await streamBody(response.body, res);
+    } else {
+      res.send(Buffer.from(await response.arrayBuffer()));
+    }
   } finally {
     await handler.close();
   }

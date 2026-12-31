@@ -13,9 +13,8 @@ export async function gracefulShutdown(
   const log = logger.child({ component: 'shutdown' });
   log.info('Shutdown signal received — starting graceful shutdown...');
 
-  // Retrieve AppState from the request pipeline is tricky; access connectors directly
-  // Mark shutdown in health via the state (caller should set state.shutdownRequested)
-  // We handle it via the signal handler in index.ts
+  // Reported by /health; also ends any MCP subscription opened from now on.
+  if (state) state.shutdownRequested = true;
 
   // Set a hard timeout
   const forceTimer = setTimeout(() => {
@@ -27,12 +26,16 @@ export async function gracefulShutdown(
 
   try {
     // 1. Stop accepting new connections
-    await new Promise<void>((resolve, reject) => {
+    const closed = new Promise<void>((resolve, reject) => {
       server.close((err) => {
         if (err) reject(err);
         else resolve();
       });
     });
+    // MCP subscriptions never end on their own: without this the server would
+    // wait for them until the hard timeout.
+    void state?.closeInactiveMcpSubscriptions().then(() => server.closeIdleConnections());
+    await closed;
     log.info('HTTP server closed');
   } catch (err) {
     log.error('Error closing HTTP server', { error: String(err) });

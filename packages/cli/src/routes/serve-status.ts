@@ -371,6 +371,7 @@ export function registerServeStatusRoute(app: Express, state: AppState): void {
         for (const name of profilesToStop) {
           state.activeProfileNames.delete(name);
         }
+        void state.closeInactiveMcpSubscriptions();
         state.logger?.info(`Deactivated profile(s): ${profilesToStop.join(', ')}`, {
           component: 'serve',
         });
@@ -384,6 +385,7 @@ export function registerServeStatusRoute(app: Express, state: AppState): void {
         // Stop all: clear active set and profiles
         state.activeProfileNames.clear();
         state.serveProfiles = {};
+        void state.closeInactiveMcpSubscriptions();
         state.logger?.info('Stopped serving all MCP endpoints.', { component: 'serve' });
         res.json({ success: true, message: 'Serve mode stopped.' });
       }
@@ -496,6 +498,7 @@ export function registerServeStatusRoute(app: Express, state: AppState): void {
       const wasActive = state.activeProfileNames.has(name);
       if (wasActive) {
         state.activeProfileNames.delete(name);
+        void state.closeInactiveMcpSubscriptions();
       } else {
         state.activeProfileNames.add(name);
       }

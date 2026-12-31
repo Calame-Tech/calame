@@ -25,6 +25,16 @@ export interface ConnectionState {
   piiDetections: Record<string, Record<string, PiiDetection>> | null;
 }
 
+/** An open MCP `subscriptions/listen` stream. */
+export interface McpSubscription {
+  /** False once its profile no longer serves requests. */
+  isActive: () => boolean;
+  /** Ends the stream; resolves once the response is closed. */
+  close: () => Promise<void>;
+  /** Resolves once the response is closed, whoever ended it. */
+  closed: Promise<void>;
+}
+
 export class AppState {
   private _db: CalameDatabase | null = null;
   private _connections: Map<string, ConnectionState> = new Map();
@@ -42,6 +52,7 @@ export class AppState {
   private _config: AppConfig | undefined = undefined;
   private _logger: Logger | undefined = undefined;
   private _shutdownRequested = false;
+  private readonly _mcpSubscriptions = new Set<McpSubscription>();
   private _startedAt: number = Date.now();
   /** Active SSH tunnels, keyed by connection name. */
   _tunnels: Map<string, { close: () => Promise<void> }> = new Map();
@@ -313,6 +324,28 @@ export class AppState {
 
   get startedAt(): number {
     return this._startedAt;
+  }
+
+  // --- MCP subscriptions ---
+
+  /** Track an open subscription until its response is closed. */
+  addMcpSubscription(subscription: McpSubscription): void {
+    this._mcpSubscriptions.add(subscription);
+    void subscription.closed.then(() => this._mcpSubscriptions.delete(subscription));
+    // Its profile (or the server) may have stopped while it was being opened.
+    void this.closeInactiveMcpSubscriptions();
+  }
+
+  /**
+   * End the subscriptions whose profile is no longer active — all of them once
+   * a shutdown is requested. To call after any deactivation.
+   */
+  async closeInactiveMcpSubscriptions(): Promise<void> {
+    await Promise.all(
+      [...this._mcpSubscriptions]
+        .filter((s) => this._shutdownRequested || !s.isActive())
+        .map((s) => s.close()),
+    );
   }
 
   // --- SSH Tunnels ---

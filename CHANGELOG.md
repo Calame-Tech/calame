@@ -97,6 +97,20 @@ root `package.json` version flows to the Docker image and `create-calame`).
 - Fixed the 5 critical and 20 high advisories left in development dependencies:
   Vitest 4, jsdom 27, Vite ≥ 6.4.6, PostCSS ≥ 8.5.18 and refreshed transitive
   packages. See `docs/dev-dependency-audit.md`.
+- Fixed the 7 high-severity advisories newly published against production
+  dependencies:
+  - `ws` raised from 8.23.1 to 8.23.4 (via `openai`) by tightening the existing
+    override to `>=8.23.4`: memory exhaustion and denial of service
+    (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w,
+    GHSA-25qv-j4h4-x525).
+  - `js-yaml` raised from 4.3.2 to 4.3.3: uncontrolled resource consumption
+    (GHSA-2xrw-5p2q-h55j).
+  - `node-html-parser` raised from 6.1.13 to 9.0.20, the first release on
+    `css-select` 7, which brings `domutils` 4.1.2 without an override:
+    excessive CPU use and media object multiplication (GHSA-42h4-gpjh-8xhf,
+    GHSA-67qx-9g9r-35qr). The text extracted from well-formed HTML is
+    unchanged; malformed pages or pages that omit closing tags (`</td>`,
+    `</dd>`, `</p>`) no longer get words merged, reordered or dropped.
 
 ## [0.8.8] - 2026-12-01
 

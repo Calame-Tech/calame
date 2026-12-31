@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Guide d&#39;exploitation</title>
+  <style>
+    #contenu > h1.titre + p, ul li:nth-child(2n), a[href^="https"]::after { color: #333; }
+    table.tarifs td:not(:first-child) { text-align: right; }
+  </style>
+  <script>if (1 < 2 && "</p>") { document.title = "SCRIPT_INDESIRABLE"; }</script>
+</head>
+<body class="page doc">
+  <nav class="menu"><ul><li><a href="/">MENU_INDESIRABLE</a></li></ul></nav>
+  <main id="contenu">
+    <h1 class="titre">Guide d&rsquo;exploitation &amp; sauvegarde</h1>
+    <p class="intro">Le service <strong>Calame</strong> tourne <em>en continu</em>&nbsp;; co&ucirc;t &lt; 10&nbsp;&euro; par mois.<br>Révisé le 3 décembre.</p>
+    <!-- commentaire interne -->
+    <h2 id="etapes">Étapes</h2>
+    <ol>
+      <li>Arrêter le service</li>
+      <li>Copier la base
+        <ul>
+          <li>fichier <code>calame.db</code></li>
+          <li class="optionnel">journaux</li>
+        </ul>
+      </li>
+      <li>Redémarrer</li>
+    </ol>
+    <h3>À vérifier</h3>
+    <ul class="liste">
+      <li>Espace disque
+      <li>Droits d'accès
+    </ul>
+    <h2>Tarifs</h2>
+    <table class="tarifs">
+      <thead><tr><th>Offre</th><th>Prix</th></tr></thead>
+      <tbody>
+        <tr><td>Base</td><td>0 €</td></tr>
+        <tr><td>Équipe</td><td data-devise="EUR">49 €</td></tr>
+      </tbody>
+    </table>
+    <h2>Liens</h2>
+    <p>Voir la <a href="https://example.com/doc?a=1&amp;b=2" title="Documentation">documentation</a>,
+      l'<a href="#etapes">ancre</a> et <img src="/schema.png" alt="Schéma">.</p>
+    <pre><code class="language-sh">cp calame.db /backup
+ls -l "/backup" &gt; liste.txt</code></pre>
+    <blockquote><p>Une sauvegarde non testée n'existe pas.</p></blockquote>
+    <div><div><svg viewBox="0 0 1 1"><text>SVG_INDESIRABLE</text></svg><iframe src="/pub">IFRAME_INDESIRABLE</iframe></div></div>
+    <noscript><p>NOSCRIPT_INDESIRABLE</p></noscript>
+  </main>
+  <footer><p>PIED_INDESIRABLE</p></footer>
+</body>
+</html>

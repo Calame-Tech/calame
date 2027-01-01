@@ -2,9 +2,10 @@
 
 A vault server running for ~14 days stopped with
 `FATAL ERROR: Ineffective mark-compacts near heap limit … JavaScript heap out of memory`
-(heap ~3.9 GB). The cause could not be reproduced in tests (see "What was
-ruled out" below), so the server now reports its memory periodically, and this
-page explains how to capture a heap snapshot the next time it grows.
+(heap ~3.9 GB). Heap snapshots traced a leak to MCP `subscriptions/listen`
+streams, fixed in 0.8.9 (see "What was found" below). The server reports its
+memory periodically, and this page explains how to capture a heap snapshot if it
+ever grows again.
 
 ## Periodic memory report
 
@@ -70,6 +71,15 @@ constructors keep growing; "Retainers" shows what holds them.
 Snapshots contain the process memory (document text, tokens, …): keep them
 local and delete them once analysed.
 
+## What was found
+
+On 0.8.8, each `subscriptions/listen` stream opened on an authenticated profile
+was retained after its client had left, with a keep-alive message added every
+15 s: 370 streams and 235 → 594 MB in 20 h on a real vault (Node 26.7.0). With
+the fix, the same vault stayed between 235 and 260 MB for 20 h. Guarded by
+`mcp-session-memory.integration.test.ts` (token profile) and
+`serve-subscriptions.integration.test.ts`.
+
 ## What was ruled out (Node 22, v0.8.8 code)
 
 Measured after a forced GC, with throw-away data in a temp directory:
@@ -84,11 +94,5 @@ Measured after a forced GC, with throw-away data in a temp directory:
   `rag_search`, `rag_read_note` and `rag_write_document`: 6 000 sessions and
   12 623 syncs, heap flat at ~140 MB (`vault-runtime-memory.integration.test.ts`).
 
-The production server ran Node 26.7.0, which was not available in the test
-environment — a runtime-specific retention is not excluded.
-
 These measurements used `open` profiles, which never reach the 2026-07-28
-handler. On authenticated profiles, a heap snapshot later showed the
-`subscriptions/listen` streams being retained after the client had left; this is
-fixed and guarded by `mcp-session-memory.integration.test.ts` (token profile)
-and `serve-subscriptions.integration.test.ts`.
+handler: that is why they did not show the leak above.

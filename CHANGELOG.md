@@ -7,10 +7,14 @@ root `package.json` version flows to the Docker image and `create-calame`).
 
 ## [Unreleased]
 
+## [0.8.9] - 2027-01-01
+
 ### Fixed
 
-- **Vault heap growth caused by MCP subscriptions** (`JavaScript heap out of
-  memory`; 235 → 594 MB in 20 h on a real vault). A `subscriptions/listen`
+- **Memory leak caused by MCP subscriptions**, which ended in a `JavaScript heap
+  out of memory` crash after days of uptime (0.8.8, authenticated profiles;
+  235 → 594 MB in 20 h on a real vault, 235–260 MB over the same time once
+  fixed). A `subscriptions/listen`
   request (MCP 2026-07-28, authenticated profiles) is answered with a permanent
   event stream, but the server waited for its end before sending anything: the
   client received nothing, and each subscription kept its request, its handler
@@ -36,26 +40,6 @@ root `package.json` version flows to the Docker image and `create-calame`).
   It was ignored, so queries ran until they finished or hit the driver's 15 s
   default. On expiry the statement is cancelled on the server, a "Query timed
   out" error is returned and the connection goes back to the pool.
-- **Vault heap exhaustion after ~14 days of uptime** (`JavaScript heap out of
-  memory`, heap ~3.9 GB, Node 26.7.0, ~16 900 polled syncs of a 73-file local
-  source). Investigation:
-  - The suspected cause — every poll tick re-ingesting the whole source — was
-    **not** the cause: the server log shows every tick riding the etag
-    fast-path (`skippedByEtag: 73`, "ingesting doc n/73" is only logged before
-    that check).
-  - No retention was found on the paths that run continuously, measured on
-    v0.8.8 and on this version with the heap read after a forced GC, in
-    throw-away temp directories: RAG polling of an unchanged source
-    (+0.29 MB over 550 syncs), MCP sessions abandoned without closing like
-    `mcp-remote` does (plateau over 6 000 sessions), and the full RAG runtime
-    with three polled sources plus `rag_search` / `rag_read_note` /
-    `rag_write_document` sessions (flat at ~140 MB over 12 623 syncs and
-    6 000 sessions). Sync queue, poll scheduler, watch manager, audit log,
-    rejection memory, embedding-client cache, parser worker listeners and
-    timeouts were reviewed: all bounded or released. No retention was
-    therefore "fixed"; the OOM is **not reproduced** on Node 22 (Node 26 was
-    not available to test) and the server is now instrumented to find it in
-    production (below). Memory regression tests guard the three paths above.
 - Local sources no longer list Python bytecode caches and compiled binaries:
   `__pycache__/`, `*.pyc`, `*.pyo`, `*.class`, `*.o`, `*.obj`, `*.so`,
   `*.dylib`, `*.dll`, `*.exe`, `*.lib`, `*.a`, `*.wasm` are excluded by

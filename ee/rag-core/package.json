@@ -30,7 +30,7 @@
     "mammoth": "^1.12.3",
     "mdast-util-to-string": "^4.0.0",
     "nanoid": "^5.0.0",
-    "node-html-parser": "^6.1.13",
+    "node-html-parser": "^9.0.20",
     "papaparse": "^5.7.1",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",

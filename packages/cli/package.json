@@ -25,7 +25,7 @@
     "express": "^4.22.1",
     "formidable": "^3.5.4",
     "jose": "^6.2.2",
-    "js-yaml": "^4.1.1",
+    "js-yaml": "^4.3.3",
     "mcp-remote": "^0.19.0",
     "mssql": "^12.8.9",
     "mysql2": "^3.25.0",
